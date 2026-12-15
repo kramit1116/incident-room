@@ -13,3 +13,14 @@
 
 ## Known problems
 - The design said Auth.js; M1 uses own e-mail/password sessions in packages/db instead (fewer moving parts, tested). Record in design when the web side lands.
+
+## Done since
+- M2 sync server (store before broadcast, role checks, awareness), M5 Redis bus, snapshots, catch-up after bus outage, HAProxy and compose.
+- M6 replay, report (HTML, PDF with Chromium), signed alert webhooks.
+- M7 convergence (20 seeds), propagation, capacity, recovery: results/*.json.
+- M3/M4 web app and `e2e/run.ts` (34 checks pass locally).
+- M8 README, CI workflow, design section 10.
+
+## Next
+- Push `claude/ci` and fix what CI finds (compose build, e2e with a fresh Chromium).
+- Interview notes in the control repo. Then stage review.

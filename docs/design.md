@@ -210,3 +210,15 @@ Nothing yet.
   (via `app_is_member()` / `app_has_role()`, security-definer so the memberships policy does not call itself). Lesson: RLS keyed
   only on a setting protects against a forgotten filter, not against a wrong setting; the setting must be derived from the
   session, and the policy must check membership as well.
+- M1 (sign-in): Auth.js was not used. Own e-mail/password sessions (scrypt, only a hash of the session token stored) are about 100
+  lines, fully tested against Postgres, and avoid pinning a library whose API changed recently. The cost: no social login or
+  magic links. Invitation links are displayed to the admin instead of mailed.
+- M3: Next.js 16 with Turbopack did not resolve `.js` suffixes on relative imports of TypeScript sources in the workspace packages
+  (`export * from "./auth.js"` found nothing). The shared packages import without suffixes; the Node-run sync package keeps them.
+- M7: the capacity benchmark stopped at 200 editors with the server using 0.14 cores while the load generator used a full core. The
+  first reading (a server limit at 200) was wrong; adding the generator's CPU to the table showed it. The server's real limit is
+  unknown and needs a multi-process generator.
+- M7: the first fault test of the offline path passed on its first run, which is worth being suspicious about; the runs show faults
+  were injected (counts in the results file) and the check compares against the stored log, not only between clients.
+- M2: a message that arrives while a room is still loading was lost, because the listener was attached after the first `await`.
+  Found by the first two-client test; listeners are now attached before loading and the messages queue behind it.

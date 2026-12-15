@@ -22,11 +22,11 @@ export async function freshDb(): Promise<{ pool: pg.Pool; admin: pg.Client; drop
   await root.connect();
   await root.query(`CREATE DATABASE ${name}`);
   await root.end();
-  const url = ADMIN.replace(/\/postgres\?/, `/${name}?`);
+  const url = ADMIN.replace(/\/postgres(\?|$)/, `/${name}$1`);
   await migrate(url);
   const admin = new pg.Client({ connectionString: url });
   await admin.connect();
-  const appUrl = url.replace("postgres://pgtest@", "postgres://incident_app:incident_app@");
+  const appUrl = url.replace(/^postgres:\/\/[^@]*@/, "postgres://incident_app:incident_app@");
   const pool = createPool(appUrl, 5);
   return {
     pool,

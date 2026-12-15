@@ -1,23 +1,41 @@
+# Whole stack: Postgres, Redis, Mailpit, three sync servers, the web app and HAProxy in front.
+#   docker compose up --build        then open http://localhost:8080
 services:
   postgres:
     image: postgres:17
-    environment:
-      POSTGRES_PASSWORD: dev
-      POSTGRES_DB: incident
+    environment: { POSTGRES_PASSWORD: dev, POSTGRES_DB: incident }
     ports: ["127.0.0.1:5432:5432"]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d incident"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -d incident"], interval: 5s, timeout: 3s, retries: 10 }
   redis:
     image: redis:7
     ports: ["127.0.0.1:6379:6379"]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 3s, retries: 10 }
   mailpit:
     image: axllent/mailpit:latest
-    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
+    ports: ["127.0.0.1:8025:8025"]
+  migrate:
+    build: .
+    command: ["pnpm", "--filter", "@incident-room/db", "exec", "tsx", "src/cli-migrate.ts"]
+    environment: { ADMIN_URL: "postgres://postgres:dev@postgres:5432/incident" }
+    depends_on: { postgres: { condition: service_healthy } }
+  sync1: &sync
+    build: .
+    command: ["pnpm", "--filter", "@incident-room/sync", "exec", "tsx", "src/main.ts"]
+    environment: { DATABASE_URL: "postgres://incident_app:incident_app@postgres:5432/incident", REDIS_URL: "redis://redis:6379", PORT: "4000" }
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
+    healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"], interval: 5s, timeout: 3s, retries: 10 }
+  sync2: *sync
+  sync3: *sync
+  web:
+    build: .
+    command: ["pnpm", "--filter", "@incident-room/web", "exec", "next", "start", "-p", "3000"]
+    environment:
+      DATABASE_URL: "postgres://incident_app:incident_app@postgres:5432/incident"
+      NEXT_PUBLIC_SYNC_URL: "ws://localhost:8080"
+      NODE_ENV: production
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  haproxy:
+    image: haproxy:3.0
+    volumes: ["./ops/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: { sync1: { condition: service_healthy }, sync2: { condition: service_healthy }, sync3: { condition: service_healthy }, web: { condition: service_started } }

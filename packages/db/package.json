@@ -4,7 +4,16 @@
   "private": true,
   "type": "module",
   "main": "src/index.ts",
-  "scripts": { "typecheck": "tsc -p tsconfig.json" },
-  "dependencies": { "@incident-room/shared": "workspace:*", "pg": "^8.16.0" },
-  "devDependencies": { "@types/pg": "^8.15.0", "@types/node": "^22.10.0" }
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@incident-room/shared": "workspace:*",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.15.0",
+    "tsx": "^4.23.16"
+  }
 }

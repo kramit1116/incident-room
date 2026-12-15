@@ -4,7 +4,7 @@
  * (E2E_ADMIN_URL) and a built web app (`pnpm --filter @incident-room/web build`). Screenshots go to docs/img.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
@@ -12,7 +12,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { migrate } from "@incident-room/db";
 
 const ADMIN = process.env.E2E_ADMIN_URL ?? "postgres://pgtest@/postgres?host=/tmp&port=5433";
-const CHROME = process.env.CHROMIUM_PATH ?? "/opt/pw-browsers/chromium";
+const CHROME = process.env.CHROMIUM_PATH ?? (existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined);
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shots = `${root}docs/img`;
 mkdirSync(shots, { recursive: true });
@@ -40,7 +40,7 @@ async function startStack() {
   await admin.connect();
   await admin.query(`CREATE DATABASE ${name}`);
   await admin.end();
-  const dbUrl = ADMIN.replace(/\/postgres\?/, `/${name}?`);
+  const dbUrl = ADMIN.replace(/\/postgres(\?|$)/, `/${name}$1`);
   await migrate(dbUrl);
   const appUrl = dbUrl.replace(/^postgres:\/\/[^@]*@/, "postgres://incident_app:incident_app@");
   const procs: ChildProcess[] = [];
@@ -99,7 +99,7 @@ async function axe(page: Page, label: string): Promise<void> {
 
 async function main() {
   const stack = await startStack();
-  const browser: Browser = await chromium.launch({ executablePath: CHROME, args: ["--no-sandbox"] });
+  const browser: Browser = await chromium.launch({ ...(CHROME ? { executablePath: CHROME } : {}), args: ["--no-sandbox"] });
   try {
     const ctx = async (): Promise<[BrowserContext, Page]> => {
       const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
