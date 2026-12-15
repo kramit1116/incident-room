@@ -1,0 +1,9 @@
+{
+  "name": "@incident-room/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "typecheck": "tsc -p tsconfig.json", "run": "tsx run.ts" },
+  "dependencies": { "@incident-room/db": "workspace:*", "axe-core": "^4.10.0", "pg": "^8.16.0", "playwright-core": "^1.55.0" },
+  "devDependencies": { "@types/node": "^22.10.0", "@types/pg": "^8.15.0", "tsx": "^4.20.0" }
+}

@@ -2,12 +2,36 @@
   "name": "@incident-room/web",
   "version": "0.1.0",
   "private": true,
-  "scripts": { "dev": "next dev", "build": "next build", "typecheck": "tsc -p tsconfig.json" },
-  "dependencies": {
-    "@incident-room/shared": "workspace:*",
-    "next": "^16.5.1",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "typecheck": "tsc -p tsconfig.json"
   },
-  "devDependencies": { "@types/node": "^22.10.0", "@types/react": "^19.2.0", "@types/react-dom": "^19.2.0" }
+  "dependencies": {
+    "@incident-room/db": "workspace:*",
+    "@incident-room/shared": "workspace:*",
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/extension-collaboration": "^3.35.2",
+    "@tiptap/extension-collaboration-caret": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/react": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
+    "@tiptap/y-tiptap": "^3.3.2",
+    "lib0": "^0.2.121",
+    "next": "^16.5.1",
+    "pg": "^8.23.1",
+    "playwright-core": "^1.66.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "server-only": "^0.0.1",
+    "y-indexeddb": "^9.0.12",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0"
+  }
 }

@@ -1,0 +1,51 @@
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1f23; --muted: #5b6068; --line: #d9d6cf;
+  --accent: #1b5e8a; --accent-ink: #ffffff; --danger: #a4262c; --ok: #1e6b3a; --warn: #8a5a00;
+  --focus: #0b4f7a;
+  font-size: 16px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #16181b; --panel: #1f2226; --ink: #e8e8e6; --muted: #a2a7ae; --line: #343a40; --accent: #6db3e0; --accent-ink: #0d1a24; --danger: #ff8a8f; --ok: #6fcf8d; --warn: #e0b45a; --focus: #8cc8f0; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; top: 0; background: var(--panel); padding: .5rem 1rem; z-index: 10; }
+.skip:focus { left: 0; }
+header.bar { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; padding: .6rem 1.25rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+header.bar strong { font-size: 1.05rem; }
+header.bar nav { display: flex; gap: 1rem; margin-left: auto; align-items: center; }
+main { max-width: 72rem; margin: 0 auto; padding: 1.25rem; }
+h1 { font-size: 1.5rem; margin: .2rem 0 1rem; }
+h2 { font-size: 1.1rem; margin: 0 0 .6rem; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 1rem; }
+.grid { display: grid; gap: 1rem; }
+@media (min-width: 52rem) { .cols { grid-template-columns: 1.4fr 1fr; } .two { grid-template-columns: 1fr 1fr; } }
+label { display: block; font-weight: 600; margin: .6rem 0 .2rem; }
+input, select, textarea { width: 100%; padding: .5rem .6rem; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--muted); border-radius: 4px; }
+button, .btn { font: inherit; padding: .5rem .9rem; border-radius: 4px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); cursor: pointer; text-decoration: none; display: inline-block; }
+button.secondary, .btn.secondary { background: transparent; color: var(--accent); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .85rem; color: var(--muted); font-weight: 600; }
+.muted { color: var(--muted); }
+.sev { display: inline-block; min-width: 1.6rem; text-align: center; border: 1px solid var(--line); border-radius: 3px; font-weight: 600; }
+.sev1, .sev2 { border-color: var(--danger); color: var(--danger); }
+.notice { border-left: 4px solid var(--warn); padding: .5rem .8rem; background: var(--panel); margin-bottom: 1rem; }
+.notice.error { border-color: var(--danger); }
+.notice.ok { border-color: var(--ok); }
+.status { display: inline-flex; gap: .4rem; align-items: center; font-weight: 600; }
+.dot { width: .7rem; height: .7rem; border-radius: 50%; background: var(--muted); display: inline-block; }
+.status.online .dot { background: var(--ok); } .status.offline .dot, .status.refused .dot { background: var(--danger); } .status.connecting .dot { background: var(--warn); }
+.editor { min-height: 14rem; border: 1px solid var(--muted); border-radius: 4px; padding: .6rem .8rem; background: var(--bg); }
+.editor .ProseMirror { outline: none; min-height: 12rem; }
+.editor .ProseMirror:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+.collaboration-carets__caret { border-left: 2px solid; margin-left: -1px; position: relative; word-break: normal; }
+.collaboration-carets__label { position: absolute; top: -1.4em; left: -1px; font-size: .7rem; padding: 0 .3rem; color: #fff; white-space: nowrap; border-radius: 3px 3px 3px 0; }
+.presence { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; margin: 0; padding: 0; }
+.presence li { border: 1px solid var(--line); border-radius: 12px; padding: 0 .6rem; font-size: .9rem; }
+.row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: end; }
+.row > * { flex: 1 1 10rem; } .row > button { flex: 0 0 auto; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
