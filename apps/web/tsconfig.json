@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "jsx": "preserve", "lib": ["dom", "dom.iterable", "ES2023"], "plugins": [{ "name": "next" }] },
+  "include": ["next-env.d.ts", "app", "test", ".next/types/**/*.ts"]
+}
