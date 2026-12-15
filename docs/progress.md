@@ -28,3 +28,6 @@
 ## Fix round 1 (review fa4d210)
 - Findings 1-8 addressed with tests (db/test/review.test.ts, sync/test/review.test.ts); `pnpm check` 52 tests, e2e 34 checks pass locally. Finding 5 partly answered: link-as-credential is stated in the README instead of e-mail verification; no sign-in rate limit (README limits).
 - Not rerun: capacity and convergence benchmarks (see README).
+
+## Fix round 2 (recheck df8241e)
+- R1 entries are append-only (deep observer), display names unique (migration 002); R2 versioned migrations; `pnpm check` 54 tests, e2e 34 checks pass locally. CI run recorded below.

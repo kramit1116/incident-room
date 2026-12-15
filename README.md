@@ -103,7 +103,7 @@ Roles are enforced by row-level security in Postgres, not only in the app: a com
 changes or removes members on `/team` (the last admin cannot be removed). The same page shows the audit trail to
 commanders and admins. The sync server checks every open socket's session and role again every 30 s, so a signed-out or
 removed member is disconnected within that time (not instantly). Timeline entries must carry the sender's display name as
-author, and a client cannot use another connection's awareness id. The timeline `time` is the time the sender says the
+author (display names are unique), are never edited or deleted; a client cannot use another connection's awareness id. The timeline `time` is the time the sender says the
 event happened (offline entries need that), so treat it as a claim; the author is checked, the time is not.
 
 ## Limits
