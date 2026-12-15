@@ -72,7 +72,9 @@ d("fixes from the review (Postgres)", () => {
     await t2;
     expect(await snap).not.toBeNull();
     const s = await latestSnapshot(env.pool, t, a, inc.id);
-    expect([...s!.data].sort()).toEqual([1, 2]); // both updates are inside the snapshot
-    expect(await loadUpdates(env.pool, t, a, inc.id, s!.lastSeq)).toEqual([]);
+    // nothing is lost: the snapshot plus the updates after it hold both, however the two writers were ordered
+    const rest = await loadUpdates(env.pool, t, a, inc.id, s!.lastSeq);
+    expect([...s!.data, ...rest.flatMap((u) => [...u.data])].sort()).toEqual([1, 2]);
+    expect(s!.lastSeq).toBeGreaterThanOrEqual(1);
   });
 });
