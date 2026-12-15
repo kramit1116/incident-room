@@ -499,23 +499,32 @@ function rebuild(doc: Y.Doc): Y.Doc {
   return copy;
 }
 
-/** True when the update adds a timeline entry whose author is not `name`. The update is applied to the scratch copy. */
+/**
+ * True when the update breaks the rules of the timeline: it adds an entry whose author is not `name`, changes any field
+ * of an entry that already existed (an entry is a record and is never edited), or deletes an entry. The update is applied
+ * to the scratch copy. Display names are unique (migration 002), so the name identifies the sender.
+ */
 function forgedTimeline(room: Room, update: Uint8Array, name: string): boolean {
   Y.applyUpdate(room.scratch, Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(room.scratch))); // catch up first
   let forged = false;
   const timeline = room.scratch.getArray<Y.Map<string>>("timeline");
-  const watch = (ev: Y.YArrayEvent<Y.Map<string>>) => {
-    for (const item of ev.changes.added) {
-      for (const m of item.content.getContent() as unknown[]) {
-        if (m instanceof Y.Map && m.get("author") !== name) forged = true;
-      }
+  const watch = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+    const added = new Set<unknown>();
+    for (const ev of events) {
+      if (ev.target !== timeline) continue;
+      for (const item of ev.changes.added) for (const m of item.content.getContent() as unknown[]) added.add(m);
+      if (ev.changes.deleted.size > 0) forged = true;
+    }
+    for (const m of added) if (!(m instanceof Y.Map) || m.get("author") !== name) forged = true;
+    for (const ev of events) {
+      if (ev.target !== timeline && ev.target.parent === timeline && !added.has(ev.target)) forged = true; // edited an old entry
     }
   };
-  timeline.observe(watch);
+  timeline.observeDeep(watch);
   try {
     Y.applyUpdate(room.scratch, update);
   } finally {
-    timeline.unobserve(watch);
+    timeline.unobserveDeep(watch);
   }
   return forged;
 }

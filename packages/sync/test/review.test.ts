@@ -158,3 +158,64 @@ d("review fixes: metrics, origin, idle rooms", () => {
     expect(text).toMatch(/sync_upgrades_refused_total 1/);
   });
 });
+
+d("review round 2: timeline entries are records", () => {
+  let env: Awaited<ReturnType<typeof freshDb>>;
+  let server: SyncServer;
+  let incident: string;
+  const tokens: Record<string, string> = {};
+  const url = (who: string) => `ws://127.0.0.1:${server.port}/ws/${incident}?token=${tokens[who]}`;
+  beforeAll(async () => {
+    env = await freshDb();
+    const ids: Record<string, string> = {};
+    for (const [n, mail] of [["alice", "alice@x.test"], ["bob", "bob@x.test"]] as const) {
+      ids[n] = (await signUp(env.pool, mail, n, "correct horse battery")).id;
+      tokens[n] = (await signIn(env.pool, mail, "correct horse battery"))!;
+    }
+    const t = await createTenant(env.pool, ids.alice!, "R2");
+    await acceptInvitation(env.pool, ids.bob!, await invite(env.pool, t, ids.alice!, "bob@x.test", "responder"));
+    incident = (await createIncident(env.pool, t, ids.alice!, "i")).id;
+    server = new SyncServer({ pool: env.pool, recheckMs: 0 });
+    await server.listen();
+  });
+  afterAll(async () => {
+    await server?.close();
+    await env?.drop();
+  });
+
+  const entries = (c: HeadlessClient) => c.doc.getArray<import("yjs").Map<string>>("timeline");
+
+  it("editing the author or text of an entry, or deleting one, is refused and not stored", async () => {
+    const a = new HeadlessClient(url("alice")), b = new HeadlessClient(url("bob"));
+    await Promise.all([a.connect(), b.connect()]);
+    addTimelineEntry(a.doc, { time: new Date().toISOString(), kind: "note", text: "alice wrote this", author: "alice" });
+    addTimelineEntry(b.doc, { time: new Date().toISOString(), kind: "note", text: "rollback the db now", author: "bob" });
+    await wait(() => entries(a).length === 2 && entries(b).length === 2);
+    const rows = async () => Number((await env.admin.query("SELECT count(*) FROM updates")).rows[0].count);
+    const before = await rows();
+    // 1. bob rewrites the author of his own entry; 2. bob rewrites alice's text; 3. bob deletes alice's entry
+    for (const attack of [
+      (c: HeadlessClient) => entries(c).toArray().find((m) => m.get("author") === "bob")!.set("author", "alice"),
+      (c: HeadlessClient) => entries(c).toArray().find((m) => m.get("author") === "alice")!.set("text", "alice approves deleting prod"),
+      (c: HeadlessClient) => entries(c).delete(0, 1),
+    ]) {
+      const evil = new HeadlessClient(url("bob"));
+      await evil.connect();
+      await wait(() => entries(evil).length === 2);
+      attack(evil);
+      await wait(() => evil.closeCode === 4403);
+      evil.destroy();
+    }
+    expect(await rows()).toBe(before);
+    const fresh = new HeadlessClient(url("alice"));
+    await fresh.connect();
+    expect(readTimeline(fresh.doc).map((e) => [e.author, e.text]).sort()).toEqual([["alice", "alice wrote this"], ["bob", "rollback the db now"]]);
+    a.destroy();
+    b.destroy();
+    fresh.destroy();
+  });
+
+  it("two people cannot share a display name, so the author check names one person", async () => {
+    await expect(signUp(env.pool, "alice2@x.test", "Alice", "correct horse battery")).rejects.toThrow(/users_display_name_unique/);
+  });
+});

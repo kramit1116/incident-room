@@ -1,6 +1,6 @@
 export default async function Login({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const q = await searchParams;
-  const signupMsg = q.signup === "exists" ? "That e-mail address already has an account." : q.signup === "short" ? "The password needs at least 10 characters." : q.signup ? "Sign-up failed." : null;
+  const signupMsg = q.signup === "exists" ? "That e-mail address already has an account." : q.signup === "name" ? "Another person already uses that display name; pick a different one." : q.signup === "short" ? "The password needs at least 10 characters." : q.signup ? "Sign-up failed." : null;
   return (
     <div className="grid two">
       <section className="card" aria-labelledby="in">

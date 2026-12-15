@@ -10,7 +10,7 @@ export async function POST(req: Request) {
     const org = String(form.get("organisation") ?? "").trim();
     if (org) await createTenant(pool(), user.id, org);
   } catch (e) {
-    const why = /duplicate key/.test(String(e)) ? "exists" : /at least 10/.test(String(e)) ? "short" : "failed";
+    const why = /users_display_name_unique/.test(String(e)) ? "name" : /duplicate key/.test(String(e)) ? "exists" : /at least 10/.test(String(e)) ? "short" : "failed";
     return NextResponse.redirect(new URL(`/login?signup=${why}`, req.url), 303);
   }
   const token = await signIn(pool(), email, password);
