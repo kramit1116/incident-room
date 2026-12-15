@@ -34,3 +34,6 @@
 
 ## Fix round 3 (recheck 2fdf088)
 - R4 display names restricted to Latin script + NFKC (look-alike names rejected at sign-up, tests); R5 entries must be flat string records and nested changes are walked up and refused. `pnpm check` 63 tests pass locally. CI not rerun yet.
+
+## Fix round 4 (last, approved by the lead)
+- Authorship from the server's log: `timelineProvenance`, `/api/incidents/:id/authors`, report and replay show name and e-mail; regression tests with `alice\u034F` and `\u0251lice` (packages/sync/test/authorship.test.ts). `pnpm check` 67 tests pass locally. CI not rerun yet.
