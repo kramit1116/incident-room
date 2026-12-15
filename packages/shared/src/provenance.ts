@@ -19,20 +19,28 @@ export function entryKey(m: object): string | null {
  * display names or on the `author` field inside the document, which a client can set to anything.
  */
 export function timelineProvenance(updates: { data: Uint8Array; author: string | null; source: string }[]): Map<string, Provenance> {
-  const doc = new Y.Doc();
   const out = new Map<string, Provenance>();
-  let current: Provenance = { userId: null, source: "client" };
+  // Attribute an entry to the update that carried its struct, found by decoding each update and reading the
+  // client:clock ranges it contains, not to the update during which the entry happened to be integrated.
+  const timelineKeys = new Set<string>();
+  const doc = new Y.Doc();
   doc.getArray(TIMELINE).observe((ev) => {
-    for (const item of ev.changes.added) {
-      const key = `${item.id.client}:${item.id.clock}`; // the Y.Map of a new entry is the first (only) content of its item
-      if (!out.has(key)) out.set(key, current);
-    }
+    for (const item of ev.changes.added) timelineKeys.add(`${item.id.client}:${item.id.clock}`);
   });
   for (const u of updates) {
-    current = { userId: u.author, source: u.source };
+    const prov: Provenance = { userId: u.author, source: u.source };
+    for (const s of Y.decodeUpdate(u.data).structs) {
+      if (s.constructor.name === "Skip") continue;
+      for (let i = 0; i < s.length; i++) {
+        const k = `${s.id.client}:${s.id.clock + i}`;
+        if (!out.has(k)) out.set(k, prov);
+      }
+    }
     Y.applyUpdate(doc, u.data);
   }
-  return out;
+  const res = new Map<string, Provenance>();
+  for (const k of timelineKeys) res.set(k, out.get(k) ?? { userId: null, source: "client" });
+  return res;
 }
 
 export interface AuthorInfo { name: string; email: string }
