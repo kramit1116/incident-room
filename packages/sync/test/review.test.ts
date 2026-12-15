@@ -107,3 +107,54 @@ d("review fixes: authorship, awareness, revoked access", () => {
     b2.destroy();
   });
 });
+
+d("review fixes: metrics, origin, idle rooms", () => {
+  let env: Awaited<ReturnType<typeof freshDb>>;
+  let server: SyncServer;
+  let incident: string;
+  let token: string;
+  beforeAll(async () => {
+    env = await freshDb();
+    const id = (await signUp(env.pool, "o@x.test", "o", "correct horse battery")).id;
+    token = (await signIn(env.pool, "o@x.test", "correct horse battery"))!;
+    const t = await createTenant(env.pool, id, "O");
+    incident = (await createIncident(env.pool, t, id, "i")).id;
+    server = new SyncServer({ pool: env.pool, recheckMs: 0, idleRoomMs: 100, allowedOrigins: ["https://app.test"] });
+    await server.listen();
+  });
+  afterAll(async () => {
+    await server?.close();
+    await env?.drop();
+  });
+
+  it("a socket from another Origin is refused, one without an Origin (a script) or from the right one works", async () => {
+    const u = `ws://127.0.0.1:${server.port}/ws/${incident}?token=${token}`;
+    const WS = (await import("ws")).default;
+    const open = (origin?: string) =>
+      new Promise<boolean>((ok) => {
+        const w = new WS(u, origin ? { origin } : {});
+        w.on("open", () => (w.close(), ok(true)));
+        w.on("error", () => ok(false));
+      });
+    expect(await open("https://evil.test")).toBe(false);
+    expect(await open("https://app.test")).toBe(true);
+    expect(await open()).toBe(true);
+  });
+
+  it("an idle room is dropped from memory and loads again on demand, and /metrics counts", async () => {
+    const c = new HeadlessClient(`ws://127.0.0.1:${server.port}/ws/${incident}?token=${token}`);
+    await c.connect();
+    c.doc.getText("t").insert(0, "kept");
+    await wait(() => server.roomCount === 1);
+    c.destroy();
+    await wait(() => server.roomCount === 0, 2000);
+    const again = new HeadlessClient(`ws://127.0.0.1:${server.port}/ws/${incident}?token=${token}`);
+    await again.connect();
+    expect(again.doc.getText("t").toString()).toBe("kept");
+    again.destroy();
+    const text = await (await fetch(`http://127.0.0.1:${server.port}/metrics`)).text();
+    expect(text).toMatch(/sync_updates_stored_total [1-9]/);
+    expect(text).toMatch(/sync_rooms_unloaded_total [1-9]/);
+    expect(text).toMatch(/sync_upgrades_refused_total 1/);
+  });
+});

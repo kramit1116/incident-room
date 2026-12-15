@@ -27,6 +27,10 @@ export interface SyncServerOptions {
   snapshotEvery?: number;
   /** How often every open connection's session and role are checked again (ms). Default 30 000; 0 turns it off. */
   recheckMs?: number;
+  /** A room with no connection is dropped from memory after this long (ms). Default 60 000. */
+  idleRoomMs?: number;
+  /** When set, a WebSocket upgrade whose Origin header is not in this list is refused (a second line behind SameSite). */
+  allowedOrigins?: string[];
 }
 
 interface Conn {
@@ -46,6 +50,8 @@ class Room {
   readonly conns = new Set<Conn>();
   /** A copy of the document used to look at an update before it is stored; rebuilt when an update is refused. */
   scratch = new Y.Doc();
+  attached = 0; // connections that are attached or still loading; a room is dropped only at zero
+  idleTimer: NodeJS.Timeout | undefined;
   lastSeq = 0;
   baseSeq = 0; // the snapshot this copy was started from
   sinceSnapshot = 0;
@@ -63,6 +69,10 @@ export class SyncServer {
   private readonly snapshotEvery: number;
   private readonly snapshotting = new Set<string>();
   private recheckTimer: NodeJS.Timeout | undefined;
+  private readonly counters = {
+    connections: 0, updatesStored: 0, updatesRefused: 0, forgedAuthors: 0, awarenessRefused: 0, revoked: 0,
+    webhooksAccepted: 0, webhooksRejected: 0, roomsUnloaded: 0, upgradesRefused: 0,
+  };
 
   constructor(private readonly opts: SyncServerOptions) {
     this.log = opts.log ?? (() => undefined);
@@ -75,13 +85,22 @@ export class SyncServer {
       this.recheckTimer.unref();
     }
     this.http = createServer((req, res) => {
-      if (req.url === "/healthz") {
+      if (req.url === "/metrics") {
+        const lines = [`# TYPE sync_rooms gauge`, `sync_rooms ${this.rooms.size}`, `# TYPE sync_open_connections gauge`, `sync_open_connections ${this.wss.clients.size}`];
+        for (const [k, v] of Object.entries(this.counters)) lines.push(`# TYPE sync_${k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())}_total counter`, `sync_${k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())}_total ${v}`);
+        res.writeHead(200, { "content-type": "text/plain; version=0.0.4" }).end(lines.join("\n") + "\n");
+      } else if (req.url === "/healthz") {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, rooms: this.rooms.size }));
       } else if (req.method === "POST" && req.url?.startsWith("/webhooks/")) {
         void this.onWebhook(req, res);
       } else res.writeHead(404).end();
     });
     this.http.on("upgrade", (req, socket, head) => {
+      const origin = req.headers.origin;
+      if (opts.allowedOrigins && origin && !opts.allowedOrigins.includes(origin)) {
+        this.counters.upgradesRefused++;
+        return this.reject(socket, 403);
+      }
       this.authenticate(req).then(
         (conn) => {
           if (!conn) return this.reject(socket, 403);
@@ -123,6 +142,7 @@ export class SyncServer {
           const user = await userForSession(this.opts.pool, conn.token);
           const role = user && user.id === conn.userId ? await roleIn(this.opts.pool, room.tenantId, conn.userId) : null;
           if (!role) {
+            this.counters.revoked++;
             this.log("conn.revoked", { incidentId: room.incidentId, userId: conn.userId });
             conn.ws.close(4403, "your access to this incident ended");
           } else conn.role = role;
@@ -191,7 +211,12 @@ export class SyncServer {
   private attach(ws: WebSocket, incidentId: string, tenantId: string, userId: string, role: Role, token: string, name: string): void {
     ws.binaryType = "arraybuffer";
     const conn: Conn = { ws, userId, tenantId, role, awarenessIds: new Set(), token, name };
+    this.counters.connections++;
     const ready = this.room(incidentId, tenantId, userId);
+    void ready.then((room) => {
+      room.attached++;
+      clearTimeout(room.idleTimer);
+    }, () => undefined);
     // Handlers are registered before the room has loaded: the client's first message arrives right after the upgrade,
     // and a message with no listener is lost. The chain also keeps one connection's messages strictly in order.
     let chain: Promise<unknown> = ready.then((room) => this.greet(room, conn));
@@ -206,12 +231,27 @@ export class SyncServer {
       void ready.then((room) => {
         room.conns.delete(conn);
         awarenessProtocol.removeAwarenessStates(room.awareness, [...conn.awarenessIds], null);
+        if (--room.attached <= 0) this.scheduleUnload(room);
       }, () => undefined);
     });
     ready.catch((err: unknown) => {
       this.log("room.error", { incidentId, error: String(err) });
       ws.close(1011, "could not load the incident");
     });
+  }
+
+  /** Rooms are not kept forever: with nobody connected the copy and its bus subscription are dropped after a while. */
+  private scheduleUnload(room: Room): void {
+    clearTimeout(room.idleTimer);
+    room.idleTimer = setTimeout(() => {
+      if (room.attached > 0 || this.snapshotting.has(room.incidentId)) return;
+      this.rooms.delete(room.incidentId);
+      this.counters.roomsUnloaded++;
+      void this.bus.unsubscribe(room.incidentId).catch(() => undefined);
+      room.awareness.destroy();
+      this.log("room.unloaded", { incidentId: room.incidentId });
+    }, this.opts.idleRoomMs ?? 60_000);
+    room.idleTimer.unref();
   }
 
   private greet(room: Room, conn: Conn): void {
@@ -242,6 +282,7 @@ export class SyncServer {
         const owned = conn.awarenessIds.has(id);
         const taken = !owned && [...room.conns].some((c) => c !== conn && c.awarenessIds.has(id));
         if (taken || (name !== null && name !== conn.name)) {
+          this.counters.awarenessRefused++;
           this.log("awareness.refused", { incidentId: room.incidentId, userId: conn.userId });
           return; // someone else's client id, or another person's name: ignored
         }
@@ -325,10 +366,12 @@ export class SyncServer {
     if (!mayWrite(conn.role)) {
       // Rule 4: every write is checked against the sender's role. The refusal is explicit so the client can show it.
       this.log("update.refused", { incidentId: room.incidentId, userId: conn.userId, role: conn.role });
+      this.counters.updatesRefused++;
       conn.ws.close(4403, "read-only: your role cannot edit this incident");
       return;
     }
     if (forgedTimeline(room, update, conn.name)) {
+      this.counters.forgedAuthors++;
       this.log("update.forged-author", { incidentId: room.incidentId, userId: conn.userId });
       room.scratch = rebuild(room.doc);
       conn.ws.close(4403, "a timeline entry names someone else as its author");
@@ -348,6 +391,7 @@ export class SyncServer {
    */
   private async accept(room: Room, update: Uint8Array, userId: string, source: string, from: Conn | null): Promise<void> {
     room.lastSeq = await appendUpdate(this.opts.pool, room.tenantId, userId, room.incidentId, update, source);
+    this.counters.updatesStored++;
     Y.applyUpdate(room.doc, update, from ?? "server");
     const out = encoding.createEncoder();
     encoding.writeVarUint(out, MSG_SYNC);
@@ -383,6 +427,7 @@ export class SyncServer {
       const why = verifySignature(endpoints.map((e) => e.secret), req.headers[TIMESTAMP_HEADER] as string | undefined, sig, body, Math.floor(Date.now() / 1000));
       // the same answer for "no such tenant" and "wrong signature": a probe learns nothing about which tenants exist
       if (why || endpoints.length === 0) {
+        this.counters.webhooksRejected++;
         this.log("webhook.rejected", { tenantId, reason: why ?? "unknown-tenant" });
         return reply(why === "stale-timestamp" ? 400 : 401, { error: "rejected", reason: why === "stale-timestamp" ? why : "bad-signature" });
       }
@@ -409,6 +454,7 @@ export class SyncServer {
       const before = Y.encodeStateVector(copy);
       addTimelineEntry(copy, { time: alert.time ?? new Date().toISOString(), kind: "alert", text: alert.text ? `${alert.title}: ${alert.text}` : alert.title, author: alert.source, alert: alert.id });
       await this.accept(room, Y.encodeStateAsUpdate(copy, before), actsAs, "webhook", null);
+      this.counters.webhooksAccepted++;
       this.log("webhook.accepted", { tenantId, incidentId, alert: alert.id, created });
       return reply(202, { incidentId, created });
     } catch (err) {
