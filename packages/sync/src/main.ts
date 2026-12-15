@@ -11,6 +11,7 @@ const server = new SyncServer({
   port: Number(process.env.PORT ?? 4000),
   host: process.env.HOST ?? "0.0.0.0",
   ...(process.env.REDIS_URL ? { bus: new RedisBus(process.env.REDIS_URL) } : {}),
+  ...(process.env.ALLOWED_ORIGINS ? { allowedOrigins: process.env.ALLOWED_ORIGINS.split(",").map((o) => o.trim()) } : {}),
   log,
 });
 await server.listen();

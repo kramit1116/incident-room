@@ -15,6 +15,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <header className="bar">
           <strong><a href="/" style={{ color: "inherit", textDecoration: "none" }}>Incident Room</a></strong>
           {t?.current && <span className="muted">{t.current.name} ({t.current.role})</span>}
+          {t?.current && <a href="/team">Team</a>}
           <nav aria-label="Account">
             {user ? (
               <>
