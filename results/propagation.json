@@ -1,7 +1,7 @@
 {
   "environment": {
-    "date": "2026-12-15T04:04:34.688Z",
-    "commit": "caf39ed",
+    "date": "2026-12-15T08:14:09.552Z",
+    "commit": "fd37e4c",
     "node": "v22.23.5",
     "cpus": 4,
     "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
@@ -18,40 +18,40 @@
       "probes": 200,
       "delivered": 200,
       "lost": 0,
-      "p50_ms": 3.82,
-      "p95_ms": 5.69,
-      "p99_ms": 14.13,
-      "max_ms": 14.56
+      "p50_ms": 5.02,
+      "p95_ms": 7.76,
+      "p99_ms": 11.97,
+      "max_ms": 31.83
     },
     {
       "background_editors": 20,
       "probes": 200,
       "delivered": 200,
       "lost": 0,
-      "p50_ms": 4,
-      "p95_ms": 11.54,
-      "p99_ms": 22.44,
-      "max_ms": 42.58
+      "p50_ms": 4.86,
+      "p95_ms": 10.76,
+      "p99_ms": 30.17,
+      "max_ms": 71.62
     },
     {
       "background_editors": 60,
       "probes": 200,
       "delivered": 200,
       "lost": 0,
-      "p50_ms": 5.74,
-      "p95_ms": 35.28,
-      "p99_ms": 64.5,
-      "max_ms": 68.52
+      "p50_ms": 8.1,
+      "p95_ms": 66.41,
+      "p99_ms": 117.01,
+      "max_ms": 178.76
     },
     {
       "background_editors": 120,
       "probes": 200,
       "delivered": 200,
       "lost": 0,
-      "p50_ms": 14.77,
-      "p95_ms": 148.08,
-      "p99_ms": 612.3,
-      "max_ms": 674.83
+      "p50_ms": 63.78,
+      "p95_ms": 798.87,
+      "p99_ms": 1003.36,
+      "max_ms": 1203.31
     }
   ]
 }
