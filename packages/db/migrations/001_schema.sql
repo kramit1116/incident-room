@@ -156,6 +156,11 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
   SELECT t.id, t.name, m.role FROM memberships m JOIN tenants t ON t.id = m.tenant_id WHERE m.user_id = p_user
 $$;
 
+-- Which tenant an incident belongs to. The sync server needs it before it knows the tenant; it reveals nothing else, and
+-- the caller still has to be a member of the tenant it names.
+CREATE FUNCTION incident_tenant(p_incident uuid) RETURNS uuid LANGUAGE sql STABLE
+  SECURITY DEFINER SET search_path = public, pg_temp AS $$ SELECT tenant_id FROM incidents WHERE id = p_incident $$;
+
 -- Single use: the UPDATE only matches an unused, unexpired invitation for this e-mail address, so two callers racing for
 -- the same token cannot both win.
 CREATE FUNCTION accept_invitation(p_token_hash text, p_user uuid) RETURNS TABLE (out_tenant uuid, out_role text)
@@ -187,6 +192,6 @@ BEGIN
   EXECUTE format('GRANT SELECT, INSERT, UPDATE ON users TO %I', role_name);
   EXECUTE format('GRANT SELECT, INSERT, DELETE ON sessions TO %I', role_name);
   EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO %I', role_name);
-  EXECUTE format('GRANT EXECUTE ON FUNCTION create_tenant(text, uuid), my_tenants(uuid), accept_invitation(text, uuid) TO %I', role_name);
-  EXECUTE format('REVOKE ALL ON FUNCTION create_tenant(text, uuid), my_tenants(uuid), accept_invitation(text, uuid) FROM PUBLIC');
+  EXECUTE format('GRANT EXECUTE ON FUNCTION create_tenant(text, uuid), my_tenants(uuid), accept_invitation(text, uuid), incident_tenant(uuid) TO %I', role_name);
+  EXECUTE format('REVOKE ALL ON FUNCTION create_tenant(text, uuid), my_tenants(uuid), accept_invitation(text, uuid), incident_tenant(uuid) FROM PUBLIC');
 END $$;

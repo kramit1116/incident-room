@@ -1,1 +1,2 @@
-export const SYNC_PROTOCOL = "y-protocols" as const;
+export { SyncServer, type SyncServerOptions } from "./server.js";
+export { HeadlessClient } from "./client.js";

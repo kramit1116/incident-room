@@ -1,0 +1,221 @@
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { Duplex } from "node:stream";
+import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
+import type pg from "pg";
+import { WebSocketServer, type WebSocket } from "ws";
+import * as awarenessProtocol from "y-protocols/awareness";
+import * as syncProtocol from "y-protocols/sync";
+import * as Y from "yjs";
+import { appendUpdate, incidentTenant, loadUpdates, roleIn, userForSession } from "@incident-room/db";
+import { mayWrite, type Role } from "@incident-room/shared";
+import { MSG_AWARENESS, MSG_SYNC } from "./protocol.js";
+
+export interface SyncServerOptions {
+  pool: pg.Pool;
+  port?: number;
+  host?: string;
+  log?: (event: string, detail?: Record<string, unknown>) => void;
+}
+
+interface Conn {
+  ws: WebSocket;
+  userId: string;
+  tenantId: string;
+  role: Role;
+  awarenessIds: Set<number>;
+}
+
+/** One in-memory copy of an incident's document, shared by every connection to this server. */
+class Room {
+  readonly doc = new Y.Doc();
+  readonly awareness = new awarenessProtocol.Awareness(this.doc);
+  readonly conns = new Set<Conn>();
+  lastSeq = 0;
+  constructor(readonly incidentId: string, readonly tenantId: string) {
+    this.awareness.setLocalState(null); // the server itself is not a participant
+  }
+}
+
+export class SyncServer {
+  private readonly http: Server;
+  private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
+  private readonly rooms = new Map<string, Promise<Room>>();
+  private readonly log: NonNullable<SyncServerOptions["log"]>;
+
+  constructor(private readonly opts: SyncServerOptions) {
+    this.log = opts.log ?? (() => undefined);
+    this.http = createServer((req, res) => {
+      if (req.url === "/healthz") {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, rooms: this.rooms.size }));
+      } else res.writeHead(404).end();
+    });
+    this.http.on("upgrade", (req, socket, head) => {
+      this.authenticate(req).then(
+        (conn) => {
+          if (!conn) return this.reject(socket, 403);
+          this.wss.handleUpgrade(req, socket, head, (ws) => this.attach(ws, conn.incidentId, conn.tenantId, conn.userId, conn.role));
+        },
+        () => this.reject(socket, 500),
+      );
+    });
+  }
+
+  get port(): number {
+    const a = this.http.address();
+    return typeof a === "object" && a ? a.port : 0;
+  }
+
+  async listen(): Promise<void> {
+    await new Promise<void>((ok) => this.http.listen(this.opts.port ?? 0, this.opts.host ?? "127.0.0.1", ok));
+  }
+
+  async close(): Promise<void> {
+    for (const ws of this.wss.clients) ws.terminate();
+    await new Promise<void>((ok) => this.wss.close(() => ok()));
+    await new Promise<void>((ok) => this.http.close(() => ok()));
+  }
+
+  private reject(socket: Duplex, code: number): void {
+    socket.write(`HTTP/1.1 ${code} ${code === 403 ? "Forbidden" : "Error"}\r\nConnection: close\r\n\r\n`);
+    socket.destroy();
+  }
+
+  /** `/ws/<incident id>` with the session token in the `token` query parameter or the `session` cookie. */
+  private async authenticate(req: IncomingMessage) {
+    const url = new URL(req.url ?? "/", "http://x");
+    const m = /^\/ws\/([0-9a-f-]{36})$/i.exec(url.pathname);
+    if (!m) return null;
+    const token = url.searchParams.get("token") ?? /(?:^|;\s*)session=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
+    if (!token) return null;
+    const user = await userForSession(this.opts.pool, token);
+    if (!user) return null;
+    const incidentId = m[1]!;
+    const tenantId = await incidentTenant(this.opts.pool, incidentId);
+    if (!tenantId) return null;
+    const role = await roleIn(this.opts.pool, tenantId, user.id); // a non-member gets null: same answer as "no such incident"
+    return role ? { incidentId, tenantId, userId: user.id, role } : null;
+  }
+
+  private room(incidentId: string, tenantId: string, userId: string): Promise<Room> {
+    let p = this.rooms.get(incidentId);
+    if (!p) {
+      p = this.load(incidentId, tenantId, userId);
+      this.rooms.set(incidentId, p);
+      p.catch(() => this.rooms.delete(incidentId));
+    }
+    return p;
+  }
+
+  private async load(incidentId: string, tenantId: string, userId: string): Promise<Room> {
+    const room = new Room(incidentId, tenantId);
+    for (const u of await loadUpdates(this.opts.pool, tenantId, userId, incidentId)) {
+      Y.applyUpdate(room.doc, u.data, "load");
+      room.lastSeq = u.seq;
+    }
+    // Rule 2: store before broadcast. The server's own doc is updated only after the row exists (see handleSync).
+    this.log("room.loaded", { incidentId, seq: room.lastSeq });
+    return room;
+  }
+
+  private attach(ws: WebSocket, incidentId: string, tenantId: string, userId: string, role: Role): void {
+    ws.binaryType = "arraybuffer";
+    const conn: Conn = { ws, userId, tenantId, role, awarenessIds: new Set() };
+    const ready = this.room(incidentId, tenantId, userId);
+    // Handlers are registered before the room has loaded: the client's first message arrives right after the upgrade,
+    // and a message with no listener is lost. The chain also keeps one connection's messages strictly in order.
+    let chain: Promise<unknown> = ready.then((room) => this.greet(room, conn));
+    ws.on("message", (raw: ArrayBuffer) => {
+      const data = new Uint8Array(raw);
+      chain = chain.then(async () => this.onMessage(await ready, conn, data)).catch((err: unknown) => {
+        this.log("conn.error", { incidentId, error: String(err) });
+        ws.close(1011, "internal error");
+      });
+    });
+    ws.on("close", () => {
+      void ready.then((room) => {
+        room.conns.delete(conn);
+        awarenessProtocol.removeAwarenessStates(room.awareness, [...conn.awarenessIds], null);
+      }, () => undefined);
+    });
+    ready.catch((err: unknown) => {
+      this.log("room.error", { incidentId, error: String(err) });
+      ws.close(1011, "could not load the incident");
+    });
+  }
+
+  private greet(room: Room, conn: Conn): void {
+    room.conns.add(conn);
+    // First message: our state vector, so the client sends what we lack; what the client lacks follows from its own step 1.
+    this.send(conn.ws, (e) => {
+      encoding.writeVarUint(e, MSG_SYNC);
+      syncProtocol.writeSyncStep1(e, room.doc);
+    });
+    const states = room.awareness.getStates();
+    if (states.size > 0) {
+      this.send(conn.ws, (e) => {
+        encoding.writeVarUint(e, MSG_AWARENESS);
+        encoding.writeVarUint8Array(e, awarenessProtocol.encodeAwarenessUpdate(room.awareness, [...states.keys()]));
+      });
+    }
+  }
+
+  private async onMessage(room: Room, conn: Conn, data: Uint8Array): Promise<void> {
+    const dec = decoding.createDecoder(data);
+    const type = decoding.readVarUint(dec);
+    if (type === MSG_SYNC) return this.onSync(room, conn, dec);
+    if (type === MSG_AWARENESS) {
+      const update = decoding.readVarUint8Array(dec);
+      const before = new Set(room.awareness.getStates().keys());
+      awarenessProtocol.applyAwarenessUpdate(room.awareness, update, conn);
+      // remember which client ids belong to this connection so they are removed when it closes
+      for (const id of room.awareness.getStates().keys()) if (!before.has(id)) conn.awarenessIds.add(id);
+      for (const peer of room.conns) if (peer !== conn) this.sendRaw(peer.ws, data);
+    }
+  }
+
+  private async onSync(room: Room, conn: Conn, dec: decoding.Decoder): Promise<void> {
+    const kind = decoding.readVarUint(dec);
+    if (kind === syncProtocol.messageYjsSyncStep1) {
+      const sv = decoding.readVarUint8Array(dec);
+      this.send(conn.ws, (e) => {
+        encoding.writeVarUint(e, MSG_SYNC);
+        encoding.writeVarUint(e, syncProtocol.messageYjsSyncStep2);
+        encoding.writeVarUint8Array(e, Y.encodeStateAsUpdate(room.doc, sv));
+      });
+      return;
+    }
+    if (kind !== syncProtocol.messageYjsSyncStep2 && kind !== syncProtocol.messageYjsUpdate) return;
+    const update = decoding.readVarUint8Array(dec);
+    if (isEmptyUpdate(update)) return; // what a client with nothing new answers to our state vector: harmless for any role
+    if (!mayWrite(conn.role)) {
+      // Rule 4: every write is checked against the sender's role. The refusal is explicit so the client can show it.
+      this.log("update.refused", { incidentId: room.incidentId, userId: conn.userId, role: conn.role });
+      conn.ws.close(4403, "read-only: your role cannot edit this incident");
+      return;
+    }
+    // Rule 2: the row exists before anyone else sees the change.
+    room.lastSeq = await appendUpdate(this.opts.pool, room.tenantId, conn.userId, room.incidentId, update);
+    Y.applyUpdate(room.doc, update, conn);
+    const out = encoding.createEncoder();
+    encoding.writeVarUint(out, MSG_SYNC);
+    syncProtocol.writeUpdate(out, update);
+    const msg = encoding.toUint8Array(out);
+    for (const peer of room.conns) if (peer !== conn) this.sendRaw(peer.ws, msg);
+  }
+
+  private send(ws: WebSocket, write: (e: encoding.Encoder) => void): void {
+    const e = encoding.createEncoder();
+    write(e);
+    this.sendRaw(ws, encoding.toUint8Array(e));
+  }
+
+  private sendRaw(ws: WebSocket, data: Uint8Array): void {
+    if (ws.readyState === ws.OPEN) ws.send(data);
+  }
+}
+
+/** An update with no structs and an empty delete set encodes as two zero bytes. */
+function isEmptyUpdate(u: Uint8Array): boolean {
+  return u.length === 2 && u[0] === 0 && u[1] === 0;
+}

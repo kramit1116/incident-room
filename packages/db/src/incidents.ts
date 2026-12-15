@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { withTenant } from "./tenant.js";
+import { withTenant, withoutTenant } from "./tenant.js";
 
 export interface Incident {
   id: string;
@@ -55,5 +55,34 @@ export async function auditTrail(pool: pg.Pool, tenantId: string, userId: string
   return withTenant(pool, tenantId, userId, async (tx) => {
     const r = await tx.query("SELECT actor, action, target, detail, created_at FROM audit ORDER BY id");
     return r.rows as { actor: string | null; action: string; target: string | null; detail: unknown; created_at: Date }[];
+  });
+}
+
+/** The tenant of an incident, or null. Callers must still check that the user is a member of that tenant. */
+export async function incidentTenant(pool: pg.Pool, incidentId: string): Promise<string | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(incidentId)) return null;
+  return withoutTenant(pool, async (tx) => (await tx.query("SELECT incident_tenant($1) AS t", [incidentId])).rows[0]?.t ?? null);
+}
+
+export async function appendUpdate(
+  pool: pg.Pool, tenantId: string, userId: string, incidentId: string, data: Uint8Array, source = "client",
+): Promise<number> {
+  return withTenant(pool, tenantId, userId, async (tx) => {
+    const r = await tx.query(
+      "INSERT INTO updates (tenant_id, incident_id, author, source, data) VALUES ($1, $2, $3, $4, $5) RETURNING seq",
+      [tenantId, incidentId, userId, source, Buffer.from(data)],
+    );
+    return Number(r.rows[0].seq);
+  });
+}
+
+export async function loadUpdates(
+  pool: pg.Pool, tenantId: string, userId: string, incidentId: string, afterSeq = 0,
+): Promise<{ seq: number; data: Uint8Array; createdAt: Date; author: string | null }[]> {
+  return withTenant(pool, tenantId, userId, async (tx) => {
+    const r = await tx.query("SELECT seq, data, created_at, author FROM updates WHERE incident_id = $1 AND seq > $2 ORDER BY seq", [
+      incidentId, afterSeq,
+    ]);
+    return r.rows.map((x) => ({ seq: Number(x.seq), data: new Uint8Array(x.data), createdAt: x.created_at, author: x.author }));
   });
 }
