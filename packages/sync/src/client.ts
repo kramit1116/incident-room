@@ -14,7 +14,7 @@ export class HeadlessClient {
   synced = false;
   closeCode: number | null = null;
 
-  constructor(private readonly url: string, doc = new Y.Doc()) {
+  constructor(public url: string, doc = new Y.Doc()) {
     this.doc = doc;
     this.awareness = new awarenessProtocol.Awareness(this.doc);
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {

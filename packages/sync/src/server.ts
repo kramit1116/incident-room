@@ -7,8 +7,9 @@ import { WebSocketServer, type WebSocket } from "ws";
 import * as awarenessProtocol from "y-protocols/awareness";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
-import { appendUpdate, incidentTenant, loadUpdates, roleIn, userForSession } from "@incident-room/db";
+import { appendUpdate, incidentTenant, latestSnapshot, loadUpdates, roleIn, userForSession, writeSnapshot } from "@incident-room/db";
 import { mayWrite, type Role } from "@incident-room/shared";
+import { NullBus, type Bus, type BusMessage } from "./bus.js";
 import { MSG_AWARENESS, MSG_SYNC } from "./protocol.js";
 
 export interface SyncServerOptions {
@@ -16,6 +17,10 @@ export interface SyncServerOptions {
   port?: number;
   host?: string;
   log?: (event: string, detail?: Record<string, unknown>) => void;
+  /** Fan-out to the other sync servers; none by default (a single server). */
+  bus?: Bus;
+  /** Write a snapshot after this many stored updates since the last one. */
+  snapshotEvery?: number;
 }
 
 interface Conn {
@@ -32,6 +37,8 @@ class Room {
   readonly awareness = new awarenessProtocol.Awareness(this.doc);
   readonly conns = new Set<Conn>();
   lastSeq = 0;
+  baseSeq = 0; // the snapshot this copy was started from
+  sinceSnapshot = 0;
   constructor(readonly incidentId: string, readonly tenantId: string) {
     this.awareness.setLocalState(null); // the server itself is not a participant
   }
@@ -42,9 +49,15 @@ export class SyncServer {
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
   private readonly rooms = new Map<string, Promise<Room>>();
   private readonly log: NonNullable<SyncServerOptions["log"]>;
+  private readonly bus: Bus;
+  private readonly snapshotEvery: number;
+  private readonly snapshotting = new Set<string>();
 
   constructor(private readonly opts: SyncServerOptions) {
     this.log = opts.log ?? (() => undefined);
+    this.bus = opts.bus ?? new NullBus();
+    this.snapshotEvery = opts.snapshotEvery ?? 200;
+    this.bus.onReconnect(() => void this.catchUpAll());
     this.http = createServer((req, res) => {
       if (req.url === "/healthz") {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, rooms: this.rooms.size }));
@@ -74,6 +87,12 @@ export class SyncServer {
     for (const ws of this.wss.clients) ws.terminate();
     await new Promise<void>((ok) => this.wss.close(() => ok()));
     await new Promise<void>((ok) => this.http.close(() => ok()));
+    await this.bus.close();
+  }
+
+  /** Test and benchmark hook: how many rooms are in memory. */
+  get roomCount(): number {
+    return this.rooms.size;
   }
 
   private reject(socket: Duplex, code: number): void {
@@ -109,12 +128,20 @@ export class SyncServer {
 
   private async load(incidentId: string, tenantId: string, userId: string): Promise<Room> {
     const room = new Room(incidentId, tenantId);
-    for (const u of await loadUpdates(this.opts.pool, tenantId, userId, incidentId)) {
-      Y.applyUpdate(room.doc, u.data, "load");
-      room.lastSeq = u.seq;
+    // Subscribe first, then read the log: an update stored between the two is delivered by the bus and, being
+    // idempotent, harmless if the read also returns it.
+    await this.bus.subscribe(incidentId, (m) => this.onBus(room, m));
+    const snap = await latestSnapshot(this.opts.pool, tenantId, userId, incidentId);
+    if (snap) {
+      Y.applyUpdate(room.doc, snap.data, "load");
+      room.baseSeq = room.lastSeq = snap.lastSeq;
     }
-    // Rule 2: store before broadcast. The server's own doc is updated only after the row exists (see handleSync).
-    this.log("room.loaded", { incidentId, seq: room.lastSeq });
+    for (const u of await loadUpdates(this.opts.pool, tenantId, userId, incidentId, room.baseSeq)) {
+      Y.applyUpdate(room.doc, u.data, "load");
+      room.lastSeq = Math.max(room.lastSeq, u.seq);
+      room.sinceSnapshot++;
+    }
+    this.log("room.loaded", { incidentId, seq: room.lastSeq, fromSnapshot: room.baseSeq });
     return room;
   }
 
@@ -171,7 +198,61 @@ export class SyncServer {
       // remember which client ids belong to this connection so they are removed when it closes
       for (const id of room.awareness.getStates().keys()) if (!before.has(id)) conn.awarenessIds.add(id);
       for (const peer of room.conns) if (peer !== conn) this.sendRaw(peer.ws, data);
+      void this.bus.publish(room.incidentId, { kind: "awareness", data: update });
     }
+  }
+
+  /** A message from another server: apply and pass on to local clients. It is already stored, so never stored again. */
+  private onBus(room: Room, m: BusMessage): void {
+    const out = encoding.createEncoder();
+    if (m.kind === "update") {
+      Y.applyUpdate(room.doc, m.data, "bus");
+      encoding.writeVarUint(out, MSG_SYNC);
+      syncProtocol.writeUpdate(out, m.data);
+    } else {
+      awarenessProtocol.applyAwarenessUpdate(room.awareness, m.data, "bus");
+      encoding.writeVarUint(out, MSG_AWARENESS);
+      encoding.writeVarUint8Array(out, m.data);
+    }
+    const msg = encoding.toUint8Array(out);
+    for (const peer of room.conns) this.sendRaw(peer.ws, msg);
+  }
+
+  /** After the bus came back: read what other servers stored meanwhile, apply it and tell the local clients. */
+  private async catchUpAll(): Promise<void> {
+    for (const pending of this.rooms.values()) {
+      const room = await pending.catch(() => null);
+      const any = room && [...room.conns][0];
+      if (!room || !any) continue;
+      const before = Y.encodeStateVector(room.doc);
+      for (const u of await loadUpdates(this.opts.pool, room.tenantId, any.userId, room.incidentId, room.baseSeq)) {
+        Y.applyUpdate(room.doc, u.data, "catch-up");
+        room.lastSeq = Math.max(room.lastSeq, u.seq);
+      }
+      const diff = Y.encodeStateAsUpdate(room.doc, before);
+      if (!isEmptyUpdate(diff)) {
+        const e = encoding.createEncoder();
+        encoding.writeVarUint(e, MSG_SYNC);
+        syncProtocol.writeUpdate(e, diff);
+        for (const peer of room.conns) this.sendRaw(peer.ws, encoding.toUint8Array(e));
+        this.log("room.caught-up", { incidentId: room.incidentId });
+      }
+    }
+  }
+
+  private maybeSnapshot(room: Room, userId: string): void {
+    if (room.sinceSnapshot < this.snapshotEvery || this.snapshotting.has(room.incidentId)) return;
+    this.snapshotting.add(room.incidentId);
+    const merge = (blobs: Uint8Array[]) => Y.mergeUpdates(blobs);
+    writeSnapshot(this.opts.pool, room.tenantId, userId, room.incidentId, 1, merge)
+      .then((seq) => {
+        if (seq !== null) {
+          room.sinceSnapshot = 0;
+          this.log("snapshot.written", { incidentId: room.incidentId, seq });
+        }
+      })
+      .catch((err: unknown) => this.log("snapshot.error", { error: String(err) }))
+      .finally(() => this.snapshotting.delete(room.incidentId));
   }
 
   private async onSync(room: Room, conn: Conn, dec: decoding.Decoder): Promise<void> {
@@ -202,6 +283,9 @@ export class SyncServer {
     syncProtocol.writeUpdate(out, update);
     const msg = encoding.toUint8Array(out);
     for (const peer of room.conns) if (peer !== conn) this.sendRaw(peer.ws, msg);
+    void this.bus.publish(room.incidentId, { kind: "update", data: update });
+    room.sinceSnapshot++;
+    this.maybeSnapshot(room, conn.userId);
   }
 
   private send(ws: WebSocket, write: (e: encoding.Encoder) => void): void {
