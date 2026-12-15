@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { withTenant, withoutTenant } from "./tenant";
+import { withTenant, withoutTenant, type Tx } from "./tenant";
 
 export interface Incident {
   id: string;
@@ -67,13 +67,26 @@ export async function incidentTenant(pool: pg.Pool, incidentId: string): Promise
 export async function appendUpdate(
   pool: pg.Pool, tenantId: string, userId: string, incidentId: string, data: Uint8Array, source = "client",
 ): Promise<number> {
-  return withTenant(pool, tenantId, userId, async (tx) => {
-    const r = await tx.query(
-      "INSERT INTO updates (tenant_id, incident_id, author, source, data) VALUES ($1, $2, $3, $4, $5) RETURNING seq",
-      [tenantId, incidentId, userId, source, Buffer.from(data)],
-    );
-    return Number(r.rows[0].seq);
-  });
+  return withTenant(pool, tenantId, userId, (tx) => appendUpdateTx(tx, tenantId, userId, incidentId, data, source));
+}
+
+/** Key of the lock that orders the inserts (and the snapshots) of one incident. */
+const UPDATE_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('updates:' || $1::text, 0))";
+
+/**
+ * Insert one update inside an open transaction. The per-incident lock is held until the transaction ends, so updates of
+ * one incident commit in the order of their `seq`: a snapshot can then never cover a seq while a lower one is still in
+ * flight. The price is that writes to one incident are serialised (they are small and fast; see docs/design.md).
+ */
+export async function appendUpdateTx(
+  tx: Tx, tenantId: string, userId: string, incidentId: string, data: Uint8Array, source = "client",
+): Promise<number> {
+  await tx.query(UPDATE_LOCK, [incidentId]);
+  const r = await tx.query(
+    "INSERT INTO updates (tenant_id, incident_id, author, source, data) VALUES ($1, $2, $3, $4, $5) RETURNING seq",
+    [tenantId, incidentId, userId, source, Buffer.from(data)],
+  );
+  return Number(r.rows[0].seq);
 }
 
 export async function loadUpdates(
@@ -110,6 +123,7 @@ export async function writeSnapshot(
   return withTenant(pool, tenantId, userId, async (tx) => {
     const lock = await tx.query("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS ok", [incidentId]);
     if (!lock.rows[0].ok) return null;
+    await tx.query(UPDATE_LOCK, [incidentId]); // waits for inserts in flight; later ones wait for this snapshot
     const snap = await tx.query("SELECT last_seq, data FROM snapshots WHERE incident_id = $1 ORDER BY last_seq DESC LIMIT 1", [incidentId]);
     const base = snap.rows[0] ? Number(snap.rows[0].last_seq) : 0;
     const rows = await tx.query("SELECT seq, data FROM updates WHERE incident_id = $1 AND seq > $2 ORDER BY seq", [incidentId, base]);

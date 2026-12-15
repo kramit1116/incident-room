@@ -137,9 +137,15 @@ CREATE POLICY m_admin ON memberships FOR ALL
   USING (tenant_id = app_tenant() AND app_has_role('admin'))
   WITH CHECK (tenant_id = app_tenant() AND app_has_role('admin'));
 
+-- A member may invite only to a role no higher than their own, so a commander cannot create admins.
+CREATE FUNCTION role_rank(r text) RETURNS int LANGUAGE sql IMMUTABLE AS
+  $$ SELECT CASE r WHEN 'viewer' THEN 1 WHEN 'responder' THEN 2 WHEN 'commander' THEN 3 WHEN 'admin' THEN 4 ELSE 99 END $$;
+CREATE FUNCTION app_role_rank() RETURNS int LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS
+  $$ SELECT COALESCE((SELECT role_rank(m.role) FROM memberships m WHERE m.tenant_id = app_tenant() AND m.user_id = app_user()), 0) $$;
+
 CREATE POLICY inv_admin ON invitations FOR ALL
-  USING (tenant_id = app_tenant() AND app_has_role('admin', 'commander'))
-  WITH CHECK (tenant_id = app_tenant() AND app_has_role('admin', 'commander'));
+  USING (tenant_id = app_tenant() AND app_has_role('admin', 'commander') AND role_rank(role) <= app_role_rank())
+  WITH CHECK (tenant_id = app_tenant() AND app_has_role('admin', 'commander') AND role_rank(role) <= app_role_rank());
 
 CREATE POLICY inc_read ON incidents FOR SELECT USING (tenant_id = app_tenant() AND app_is_member());
 CREATE POLICY inc_insert ON incidents FOR INSERT
@@ -156,7 +162,8 @@ CREATE POLICY snap_read ON snapshots FOR SELECT USING (tenant_id = app_tenant() 
 CREATE POLICY snap_insert ON snapshots FOR INSERT WITH CHECK (tenant_id = app_tenant() AND app_has_role('responder', 'commander', 'admin'));
 
 CREATE POLICY audit_read ON audit FOR SELECT USING (tenant_id = app_tenant() AND app_has_role('admin', 'commander'));
-CREATE POLICY audit_insert ON audit FOR INSERT WITH CHECK (tenant_id = app_tenant() AND app_is_member());
+CREATE POLICY audit_insert ON audit FOR INSERT
+  WITH CHECK (tenant_id = app_tenant() AND app_is_member() AND actor = app_user());
 
 -- ---- the few operations that must act across tenants ----
 -- These run with the owner's rights (they bypass RLS on purpose) and each does exactly one thing.
@@ -192,7 +199,8 @@ BEGIN
    RETURNING * INTO inv;
   IF NOT FOUND THEN RETURN; END IF;
   INSERT INTO memberships (tenant_id, user_id, role) VALUES (inv.tenant_id, p_user, inv.role)
-    ON CONFLICT (tenant_id, user_id) DO UPDATE SET role = EXCLUDED.role;
+    ON CONFLICT (tenant_id, user_id) DO UPDATE
+      SET role = CASE WHEN role_rank(EXCLUDED.role) > role_rank(memberships.role) THEN EXCLUDED.role ELSE memberships.role END;
   INSERT INTO audit (tenant_id, actor, action, target, detail)
     VALUES (inv.tenant_id, p_user, 'invitation.accept', inv.id::text, jsonb_build_object('role', inv.role));
   out_tenant := inv.tenant_id; out_role := inv.role;

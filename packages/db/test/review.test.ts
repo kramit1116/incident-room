@@ -1,0 +1,78 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  acceptInvitation, appendUpdateTx, createIncident, createTenant, invite, latestSnapshot, loadUpdates, roleIn, signUp,
+  withTenant, writeSnapshot,
+} from "../src/index.js";
+import { dbAvailable, freshDb } from "./helpers.js";
+
+const up = await dbAvailable();
+const d = up ? describe : describe.skip;
+const pw = "correct horse battery";
+
+d("fixes from the review (Postgres)", () => {
+  let env: Awaited<ReturnType<typeof freshDb>>;
+  afterAll(async () => env?.drop());
+  beforeAll(async () => {
+    env = await freshDb();
+  });
+
+  it("a commander cannot invite anyone as admin, and an invitation never lowers a role", async () => {
+    const a = (await signUp(env.pool, "a@x.test", "A", pw)).id;
+    const c = (await signUp(env.pool, "c@x.test", "C", pw)).id;
+    const c2 = (await signUp(env.pool, "c2@x.test", "C2", pw)).id;
+    const t = await createTenant(env.pool, a, "T");
+    expect(await acceptInvitation(env.pool, c, await invite(env.pool, t, a, "c@x.test", "commander"))).toBeTruthy();
+    await expect(invite(env.pool, t, c, "c2@x.test", "admin")).rejects.toThrow(/row-level security/);
+    expect(await invite(env.pool, t, c, "c2@x.test", "commander")).toBeTruthy(); // up to their own role is fine
+    // the commander invites the admin's own address as viewer: accepting must not demote the admin
+    const lower = await invite(env.pool, t, c, "a@x.test", "viewer");
+    await acceptInvitation(env.pool, a, lower);
+    expect(await roleIn(env.pool, t, a)).toBe("admin");
+    // a commander cannot raise an existing invitation either
+    await expect(
+      withTenant(env.pool, t, c, (tx) => tx.query("UPDATE invitations SET role = 'admin' WHERE email = 'c2@x.test'")),
+    ).rejects.toThrow(/row-level security/);
+    expect(c2).toBeTruthy();
+  });
+
+  it("audit rows cannot name another actor", async () => {
+    const a = (await signUp(env.pool, "au@x.test", "Au", pw)).id;
+    const v = (await signUp(env.pool, "vi@x.test", "Vi", pw)).id;
+    const t = await createTenant(env.pool, a, "AT");
+    await acceptInvitation(env.pool, v, await invite(env.pool, t, a, "vi@x.test", "viewer"));
+    await expect(
+      withTenant(env.pool, t, v, (tx) => tx.query("INSERT INTO audit (tenant_id, actor, action) VALUES ($1, $2, 'forged')", [t, a])),
+    ).rejects.toThrow(/row-level security/);
+  });
+
+  it("a snapshot waits for an update in flight and then covers it", async () => {
+    const a = (await signUp(env.pool, "sn@x.test", "Sn", pw)).id;
+    const t = await createTenant(env.pool, a, "ST");
+    const inc = await createIncident(env.pool, t, a, "snap", 1);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let inserted!: () => void;
+    const insertedP = new Promise<void>((r) => (inserted = r));
+    const t1 = withTenant(env.pool, t, a, async (tx) => {
+      await appendUpdateTx(tx, t, a, inc.id, new Uint8Array([1]));
+      inserted();
+      await gate; // still open: seq 1 is not committed
+    });
+    await insertedP;
+    const t2 = withTenant(env.pool, t, a, (tx) => appendUpdateTx(tx, t, a, inc.id, new Uint8Array([2])));
+    let snapDone = false;
+    const snap = writeSnapshot(env.pool, t, a, inc.id, 1, (blobs) => Uint8Array.from(blobs.flatMap((b) => [...b]))).then((x) => {
+      snapDone = true;
+      return x;
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(snapDone).toBe(false); // it waits instead of covering seq 2 over the missing seq 1
+    release();
+    await t1;
+    await t2;
+    expect(await snap).not.toBeNull();
+    const s = await latestSnapshot(env.pool, t, a, inc.id);
+    expect([...s!.data].sort()).toEqual([1, 2]); // both updates are inside the snapshot
+    expect(await loadUpdates(env.pool, t, a, inc.id, s!.lastSeq)).toEqual([]);
+  });
+});
