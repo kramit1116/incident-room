@@ -1,5 +1,5 @@
 import type * as Y from "yjs";
-import { readNotesText, readTasks, readTimeline } from "./doc.js";
+import { readNotesText, readTasks, readTimeline } from "./doc";
 
 export interface ReportMeta {
   title: string;

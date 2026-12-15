@@ -2,7 +2,7 @@ import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from "no
 import { promisify } from "node:util";
 import type pg from "pg";
 import type { Role } from "@incident-room/shared";
-import { withoutTenant, withTenant } from "./tenant.js";
+import { withoutTenant, withTenant } from "./tenant";
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 

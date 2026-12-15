@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { withTenant, withoutTenant } from "./tenant.js";
+import { withTenant, withoutTenant } from "./tenant";
 
 export interface Incident {
   id: string;

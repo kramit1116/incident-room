@@ -1,4 +1,4 @@
-export { migrate } from "./migrate.js";
-export { createPool, withTenant, withoutTenant, type Tx } from "./tenant.js";
-export * from "./auth.js";
-export * from "./incidents.js";
+export { migrate } from "./migrate";
+export { createPool, withTenant, withoutTenant, type Tx } from "./tenant";
+export * from "./auth";
+export * from "./incidents";

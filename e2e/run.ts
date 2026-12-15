@@ -105,7 +105,7 @@ async function main() {
       const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
       return [c, await c.newPage()];
     };
-    const [aliceCtx, alice] = await ctx();
+    const [, alice] = await ctx();
     await signUp(alice, "Alice Admin", "alice@acme.test", "Acme");
     await axe(alice, "the incident list (empty)");
     await alice.getByLabel("Title").fill("Checkout API returning 5xx");
@@ -142,7 +142,7 @@ async function main() {
     await alice.goto(incidentUrl);
     await until(async () => (await alice.locator(".status.online").count()) > 0, "alice reconnected after the page load");
     await alice.getByLabel("What happened").fill("Error rate above 5% on checkout");
-    await alice.getByRole("button", { name: "Add" }).click();
+    await alice.getByRole("button", { name: "Add", exact: true }).click();
     await until(async () => (await bob.getByRole("cell", { name: "Error rate above 5% on checkout" }).count()) === 1, "a timeline entry by alice appears for bob");
     await alice.getByRole("textbox", { name: "Notes" }).click();
     await alice.keyboard.type("Rolled back deploy 4471.");
@@ -164,12 +164,12 @@ async function main() {
     await bobCtx.setOffline(true);
     await until(async () => (await bob.locator(".status.offline").count()) > 0, "bob sees the offline state");
     await bob.getByLabel("What happened").fill("Written while offline");
-    await bob.getByRole("button", { name: "Add" }).click();
+    await bob.getByRole("button", { name: "Add", exact: true }).click();
     await bob.getByRole("textbox", { name: "Notes" }).click();
     await bob.keyboard.press("Control+End");
     await bob.keyboard.type(" Offline note by bob.");
     await alice.getByLabel("What happened").fill("Written by alice meanwhile");
-    await alice.getByRole("button", { name: "Add" }).click();
+    await alice.getByRole("button", { name: "Add", exact: true }).click();
     check((await bob.getByRole("cell", { name: "Written while offline" }).count()) === 1, "bob's offline edit is visible to bob");
     check((await alice.getByRole("cell", { name: "Written while offline" }).count()) === 0, "...but not yet to alice");
     await bob.reload().catch(() => undefined); // a reload while offline still shows the local copy (service worker not needed for the data)
@@ -197,7 +197,7 @@ async function main() {
     await bobCtx.setOffline(true);
     await until(async () => (await bob.locator(".status.offline").count()) > 0, "bob goes offline again");
     await bob.getByLabel("What happened").fill("Typed after my role was revoked");
-    await bob.getByRole("button", { name: "Add" }).click();
+    await bob.getByRole("button", { name: "Add", exact: true }).click();
     await stack.sql.query("UPDATE memberships SET role = 'viewer' WHERE user_id = $1", [bobId]);
     await bobCtx.setOffline(false);
     await until(async () => (await bob.getByRole("alert").filter({ hasText: "refused your changes" }).count()) === 1, "bob is told the server refused his changes", 20_000);
