@@ -370,11 +370,14 @@ export class SyncServer {
       conn.ws.close(4403, "read-only: your role cannot edit this incident");
       return;
     }
-    if (forgedTimeline(room, update, conn.name)) {
+    const verdict = forgedTimeline(room, update, conn.name);
+    if (verdict) {
       this.counters.forgedAuthors++;
-      this.log("update.forged-author", { incidentId: room.incidentId, userId: conn.userId });
+      this.log("update.forged-author", { incidentId: room.incidentId, userId: conn.userId, reason: verdict });
       room.scratch = rebuild(room.doc);
-      conn.ws.close(4403, "a timeline entry names someone else as its author");
+      conn.ws.close(4403, verdict === "pending"
+        ? "the update refers to changes the server does not have"
+        : "a timeline entry names someone else as its author");
       return;
     }
     try {
@@ -504,7 +507,7 @@ function rebuild(doc: Y.Doc): Y.Doc {
  * of an entry that already existed (an entry is a record and is never edited), or deletes an entry. The update is applied
  * to the scratch copy. Display names are unique (migration 002), so the name identifies the sender.
  */
-function forgedTimeline(room: Room, update: Uint8Array, name: string): boolean {
+function forgedTimeline(room: Room, update: Uint8Array, name: string): "forged" | "pending" | null {
   Y.applyUpdate(room.scratch, Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(room.scratch))); // catch up first
   let forged = false;
   const timeline = room.scratch.getArray<Y.Map<string>>("timeline");
@@ -533,7 +536,10 @@ function forgedTimeline(room: Room, update: Uint8Array, name: string): boolean {
   } finally {
     timeline.unobserveDeep(watch);
   }
-  return forged;
+  // An honest client's diff is computed against the server's state vector, so it integrates at once. A struct or delete
+  // set that stays pending is integrated later, inside someone else's update, and would be attributed to that person.
+  if (room.scratch.store.pendingStructs !== null || room.scratch.store.pendingDs !== null) return "pending";
+  return forged ? "forged" : null;
 }
 
 function isEmptyUpdate(u: Uint8Array): boolean {
