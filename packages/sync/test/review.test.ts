@@ -215,6 +215,22 @@ d("review round 2: timeline entries are records", () => {
     fresh.destroy();
   });
 
+  it("an entry holding a nested type is refused, so no field can change later unseen", async () => {
+    const Y = await import("yjs");
+    const c = new HeadlessClient(url("bob"));
+    await c.connect();
+    const rows = async () => Number((await env.admin.query("SELECT count(*) FROM updates")).rows[0].count);
+    const before = await rows();
+    const m = new Y.Map<unknown>();
+    m.set("author", "bob");
+    m.set("text", "orig");
+    m.set("x", new Y.Map());
+    c.doc.getArray("timeline").push([m]);
+    await wait(() => c.closeCode === 4403);
+    expect(await rows()).toBe(before);
+    c.destroy();
+  });
+
   it("two people cannot share a display name, so the author check names one person", async () => {
     await expect(signUp(env.pool, "alice2@x.test", "Alice", "correct horse battery")).rejects.toThrow(/users_display_name_unique/);
   });

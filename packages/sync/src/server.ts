@@ -515,9 +515,16 @@ function forgedTimeline(room: Room, update: Uint8Array, name: string): boolean {
       for (const item of ev.changes.added) for (const m of item.content.getContent() as unknown[]) added.add(m);
       if (ev.changes.deleted.size > 0) forged = true;
     }
-    for (const m of added) if (!(m instanceof Y.Map) || m.get("author") !== name) forged = true;
+    // an entry is a flat record: a map whose values are all strings, so nothing nested can change later unseen
+    for (const m of added) {
+      if (!(m instanceof Y.Map) || m.get("author") !== name) forged = true;
+      else for (const v of m.values()) if (typeof v !== "string") forged = true;
+    }
     for (const ev of events) {
-      if (ev.target !== timeline && ev.target.parent === timeline && !added.has(ev.target)) forged = true; // edited an old entry
+      if (ev.target === timeline) continue;
+      let node: Y.AbstractType<unknown> | null = ev.target; // walk up to the entry this change belongs to
+      while (node && node.parent !== timeline) node = node.parent as Y.AbstractType<unknown> | null;
+      if (!node || !added.has(node)) forged = true; // edited an old entry, or something outside the timeline's own entries
     }
   };
   timeline.observeDeep(watch);
