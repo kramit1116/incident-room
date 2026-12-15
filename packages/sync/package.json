@@ -4,15 +4,24 @@
   "private": true,
   "type": "module",
   "main": "src/index.ts",
-  "scripts": { "typecheck": "tsc -p tsconfig.json", "start": "tsx src/main.ts" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "start": "tsx src/main.ts"
+  },
   "dependencies": {
     "@incident-room/db": "workspace:*",
     "@incident-room/shared": "workspace:*",
+    "ioredis": "^5.11.1",
     "lib0": "^0.2.114",
     "pg": "^8.16.0",
     "ws": "^8.18.0",
     "y-protocols": "^1.0.6",
     "yjs": "^13.6.27"
   },
-  "devDependencies": { "@types/node": "^22.10.0", "@types/pg": "^8.15.0", "@types/ws": "^8.18.0", "tsx": "^4.20.0" }
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.15.0",
+    "@types/ws": "^8.18.0",
+    "tsx": "^4.20.0"
+  }
 }
