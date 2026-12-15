@@ -37,3 +37,4 @@
 
 ## Fix round 4 (last, approved by the lead)
 - Authorship from the server's log: `timelineProvenance`, `/api/incidents/:id/authors`, report and replay show name and e-mail; regression tests with `alice\u034F` and `\u0251lice` (packages/sync/test/authorship.test.ts). `pnpm check` 67 tests pass locally. CI not rerun yet.
+- CI green on claude/ci at 27efb9a: run 49582132125 (checks, web build, e2e, compose).
