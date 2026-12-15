@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { entryKey } from "./provenance";
 
 /**
  * The shape of an incident document. One Y.Doc per incident:
@@ -19,6 +20,8 @@ export interface TimelineEntry {
   text: string;
   author: string;
   alert?: string | undefined;
+  /** Set by readTimeline: identifies the entry for the server's record of who wrote it. */
+  key?: string | undefined;
 }
 export interface Task {
   id: string;
@@ -65,6 +68,7 @@ export function readTimeline(doc: Y.Doc): TimelineEntry[] {
     text: m.get("text") ?? "",
     author: m.get("author") ?? "",
     alert: m.get("alert"),
+    key: entryKey(m) ?? undefined,
   }));
   // ordered by event time, not by arrival: a late entry about 10:02 belongs before one about 10:05
   return out.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));

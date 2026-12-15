@@ -1,5 +1,6 @@
 import type * as Y from "yjs";
 import { readNotesText, readTasks, readTimeline } from "./doc";
+import { withServerAuthors, type AuthorInfo, type Provenance } from "./provenance";
 
 export interface ReportMeta {
   title: string;
@@ -14,8 +15,11 @@ const esc = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 /** A self-contained HTML page (no scripts, no external files), also the source of the PDF. Everything user-written is escaped. */
-export function renderReportHtml(meta: ReportMeta, doc: Y.Doc): string {
-  const timeline = readTimeline(doc);
+export function renderReportHtml(
+  meta: ReportMeta, doc: Y.Doc, authorship: { provenance: Map<string, Provenance>; directory: Record<string, AuthorInfo> },
+): string {
+  // the "By" column comes from the server's log of who sent each update, never from the entry's own author field
+  const timeline = withServerAuthors(readTimeline(doc), authorship.provenance, authorship.directory);
   const tasks = readTasks(doc);
   const notes = readNotesText(doc);
   const rows = timeline
