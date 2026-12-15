@@ -37,12 +37,28 @@ export interface User {
   displayName: string;
 }
 
+/**
+ * Display names identify the author of a timeline entry, so they must not be able to look like each other. The name is
+ * NFKC-normalised and may only hold Latin letters (with accents), digits, spaces and . - ' _ . That rules out
+ * zero-width and other format/control characters and every cross-script look-alike (Cyrillic or Greek letters).
+ * The cost: people whose names are written in another script need a Latin spelling here.
+ */
+export function normaliseDisplayName(raw: string): string {
+  const name = raw.normalize("NFKC").trim().replace(/\s+/g, " ");
+  if (name.length < 1 || name.length > 60) throw new Error("display name must have 1 to 60 characters");
+  if (!/^[\p{Script=Latin}\p{M}0-9 .'_-]+$/u.test(name) || !/\p{L}|[0-9]/u.test(name)) {
+    throw new Error("display name may only use Latin letters, digits, spaces and . ' _ -");
+  }
+  return name;
+}
+
 export async function signUp(pool: pg.Pool, email: string, displayName: string, password: string): Promise<User> {
+  displayName = normaliseDisplayName(displayName);
   const hash = await hashPassword(password);
   return withoutTenant(pool, async (tx) => {
     const r = await tx.query(
       "INSERT INTO users (email, display_name, password_hash) VALUES ($1, $2, $3) RETURNING id, email, display_name",
-      [email.trim(), displayName.trim(), hash],
+      [email.trim(), displayName, hash],
     );
     const row = r.rows[0];
     return { id: row.id, email: row.email, displayName: row.display_name };

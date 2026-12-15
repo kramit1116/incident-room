@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   acceptInvitation, appendUpdateTx, auditTrail, createIncident, createTenant, invite, latestSnapshot, listIncidents, loadUpdates,
-  resolveIncident, roleIn, setMemberRole, signUp,
+  normaliseDisplayName, resolveIncident, roleIn, setMemberRole, signUp,
   withTenant, writeSnapshot,
 } from "../src/index.js";
 import { dbAvailable, freshDb } from "./helpers.js";
@@ -124,5 +124,23 @@ d("migrations are versioned (Postgres)", () => {
     } finally {
       await env.drop();
     }
+  });
+});
+
+describe("display names cannot imitate each other", () => {
+  it("normalises and accepts plain Latin names, including accents", () => {
+    expect(normaliseDisplayName("  Zoë   O'Neil ")).toBe("Zoë O'Neil");
+  });
+  it.each([
+    ["Cyrillic a", "аlice"],
+    ["zero-width space", "alice​"],
+    ["Greek omicron", "Bοb"],
+    ["control character", "bob\u0007"],
+    ["only punctuation", "..."],
+  ])("refuses %s", (_label, name) => {
+    expect(() => normaliseDisplayName(name)).toThrow(/display name/);
+  });
+  it("folds full-width look-alikes to plain letters", () => {
+    expect(normaliseDisplayName("ａlice")).toBe("alice");
   });
 });
