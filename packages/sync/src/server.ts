@@ -7,10 +7,14 @@ import { WebSocketServer, type WebSocket } from "ws";
 import * as awarenessProtocol from "y-protocols/awareness";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
-import { appendUpdate, incidentTenant, latestSnapshot, loadUpdates, roleIn, userForSession, writeSnapshot } from "@incident-room/db";
-import { mayWrite, type Role } from "@incident-room/shared";
+import {
+  appendUpdate, createIncident, incidentTenant, latestSnapshot, loadUpdates, openIncidentId, recordDelivery, roleIn, userForSession,
+  webhookSecrets, writeSnapshot,
+} from "@incident-room/db";
+import { addTimelineEntry, mayWrite, readTimeline, type Role } from "@incident-room/shared";
 import { NullBus, type Bus, type BusMessage } from "./bus.js";
 import { MSG_AWARENESS, MSG_SYNC } from "./protocol.js";
+import { SIGNATURE_HEADER, TIMESTAMP_HEADER, parseAlert, signatureHash, verifySignature } from "./webhook.js";
 
 export interface SyncServerOptions {
   pool: pg.Pool;
@@ -61,6 +65,8 @@ export class SyncServer {
     this.http = createServer((req, res) => {
       if (req.url === "/healthz") {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, rooms: this.rooms.size }));
+      } else if (req.method === "POST" && req.url?.startsWith("/webhooks/")) {
+        void this.onWebhook(req, res);
       } else res.writeHead(404).end();
     });
     this.http.on("upgrade", (req, socket, head) => {
@@ -275,17 +281,80 @@ export class SyncServer {
       conn.ws.close(4403, "read-only: your role cannot edit this incident");
       return;
     }
-    // Rule 2: the row exists before anyone else sees the change.
-    room.lastSeq = await appendUpdate(this.opts.pool, room.tenantId, conn.userId, room.incidentId, update);
-    Y.applyUpdate(room.doc, update, conn);
+    await this.accept(room, update, conn.userId, "client", conn);
+  }
+
+  /**
+   * Rule 2: the row exists before anyone else sees the change. `from` is the connection that sent it (it already has the
+   * change), or null when the server itself made the change (an alert).
+   */
+  private async accept(room: Room, update: Uint8Array, userId: string, source: string, from: Conn | null): Promise<void> {
+    room.lastSeq = await appendUpdate(this.opts.pool, room.tenantId, userId, room.incidentId, update, source);
+    Y.applyUpdate(room.doc, update, from ?? "server");
     const out = encoding.createEncoder();
     encoding.writeVarUint(out, MSG_SYNC);
     syncProtocol.writeUpdate(out, update);
     const msg = encoding.toUint8Array(out);
-    for (const peer of room.conns) if (peer !== conn) this.sendRaw(peer.ws, msg);
+    for (const peer of room.conns) if (peer !== from) this.sendRaw(peer.ws, msg);
     void this.bus.publish(room.incidentId, { kind: "update", data: update });
     room.sinceSnapshot++;
-    this.maybeSnapshot(room, conn.userId);
+    this.maybeSnapshot(room, userId);
+  }
+
+  /**
+   * POST /webhooks/<tenant id>: a signed alert. Checked in this order, cheapest first: size, headers and age, signature
+   * (timing-safe, against every secret of the tenant), then replay (a signature is accepted once), then the payload.
+   */
+  private async onWebhook(req: IncomingMessage, res: import("node:http").ServerResponse): Promise<void> {
+    const reply = (code: number, body: Record<string, unknown>): void => {
+      res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
+    };
+    try {
+      const tenantId = /^\/webhooks\/([0-9a-f-]{36})$/i.exec(req.url ?? "")?.[1];
+      if (!tenantId) return reply(404, { error: "not found" });
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const c of req) {
+        size += (c as Buffer).length;
+        if (size > 64 * 1024) return reply(413, { error: "body too large" });
+        chunks.push(c as Buffer);
+      }
+      const body = Buffer.concat(chunks).toString("utf8");
+      const endpoints = await webhookSecrets(this.opts.pool, tenantId);
+      const sig = req.headers[SIGNATURE_HEADER] as string | undefined;
+      const why = verifySignature(endpoints.map((e) => e.secret), req.headers[TIMESTAMP_HEADER] as string | undefined, sig, body, Math.floor(Date.now() / 1000));
+      // the same answer for "no such tenant" and "wrong signature": a probe learns nothing about which tenants exist
+      if (why || endpoints.length === 0) {
+        this.log("webhook.rejected", { tenantId, reason: why ?? "unknown-tenant" });
+        return reply(why === "stale-timestamp" ? 400 : 401, { error: "rejected", reason: why === "stale-timestamp" ? why : "bad-signature" });
+      }
+      if (!(await recordDelivery(this.opts.pool, tenantId, signatureHash(sig!)))) {
+        this.log("webhook.replayed", { tenantId });
+        return reply(409, { error: "this delivery was already accepted" });
+      }
+      const alert = parseAlert(body);
+      if (!alert) return reply(400, { error: "invalid payload" });
+      const actsAs = endpoints[0]!.actsAs;
+      let incidentId = alert.incidentId ?? (await openIncidentId(this.opts.pool, tenantId, actsAs));
+      if (alert.incidentId && (await incidentTenant(this.opts.pool, alert.incidentId)) !== tenantId) return reply(404, { error: "no such incident" });
+      let created = false;
+      if (!incidentId) {
+        incidentId = (await createIncident(this.opts.pool, tenantId, actsAs, alert.title, alert.severity)).id;
+        created = true;
+      }
+      const room = await this.room(incidentId, tenantId, actsAs);
+      if (readTimeline(room.doc).some((e) => e.alert === alert.id)) return reply(200, { incidentId, duplicate: true }); // same alert sent again
+      const copy = new Y.Doc();
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(room.doc));
+      const before = Y.encodeStateVector(copy);
+      addTimelineEntry(copy, { time: alert.time ?? new Date().toISOString(), kind: "alert", text: alert.text ? `${alert.title}: ${alert.text}` : alert.title, author: alert.source, alert: alert.id });
+      await this.accept(room, Y.encodeStateAsUpdate(copy, before), actsAs, "webhook", null);
+      this.log("webhook.accepted", { tenantId, incidentId, alert: alert.id, created });
+      return reply(202, { incidentId, created });
+    } catch (err) {
+      this.log("webhook.error", { error: String(err) });
+      return reply(500, { error: "internal error" });
+    }
   }
 
   private send(ws: WebSocket, write: (e: encoding.Encoder) => void): void {
