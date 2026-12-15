@@ -30,7 +30,7 @@ d("replay of an incident", () => {
         copies.push({ at: await databaseNow(env.pool), state: Y.encodeStateAsUpdate(c.doc) });
         await sleep(5);
       };
-      addTimelineEntry(c.doc, { time: "2026-12-14T10:00:00Z", kind: "alert", text: "5xx spike", author: "pagerduty" });
+      addTimelineEntry(c.doc, { time: "2026-12-14T10:00:00Z", kind: "alert", text: "5xx spike", author: "alice" });
       await record(1);
       addTask(c.doc, { id: "t1", title: "fail over", assignee: "bob", status: "open", due: "" });
       c.doc.getText("scratch").insert(0, "checking replicas");

@@ -24,6 +24,15 @@ export function verifySignature(secrets: string[], timestampHeader: string | und
   return "bad-signature";
 }
 
+/** Index of the secret that signed this request (call after `verifySignature` returned null), or -1. */
+export function matchingSecret(secrets: string[], timestampHeader: string, signatureHeader: string, body: string): number {
+  const got = Buffer.from(signatureHeader);
+  return secrets.findIndex((secret) => {
+    const want = Buffer.from(sign(secret, Number(timestampHeader), body));
+    return got.length === want.length && timingSafeEqual(got, want);
+  });
+}
+
 export const signatureHash = (signature: string): string => createHash("sha256").update(signature).digest("hex");
 
 export interface AlertPayload {

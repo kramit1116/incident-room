@@ -35,6 +35,14 @@ export class HeadlessClient {
     });
   }
 
+  /** Test hook: send a raw awareness update, as a hostile client would. */
+  sendAwareness(update: Uint8Array): void {
+    const e = encoding.createEncoder();
+    encoding.writeVarUint(e, MSG_AWARENESS);
+    encoding.writeVarUint8Array(e, update);
+    this.send(encoding.toUint8Array(e));
+  }
+
   connect(): Promise<void> {
     this.closeCode = null;
     this.synced = false;

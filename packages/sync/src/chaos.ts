@@ -85,7 +85,7 @@ export async function runChaos(o: ChaosOptions): Promise<ChaosReport> {
     if (r < 0.45) text.insert(int(text.length + 1), `c${n}-${int(1000)} `);
     else if (r < 0.6 && text.length > 3) text.delete(int(text.length - 2), 1 + int(2));
     else if (r < 0.7 && text.length > 3) text.format(int(text.length - 2), 2, { bold: rand() < 0.5 });
-    else if (r < 0.82) addTimelineEntry(doc, { time: new Date(1_800_000_000_000 + int(1e7)).toISOString(), kind: "note", text: `n${n}`, author: `c${n}` });
+    else if (r < 0.82) addTimelineEntry(doc, { time: new Date(1_800_000_000_000 + int(1e7)).toISOString(), kind: "note", text: `n${n}`, author: "alice" });
     else if (r < 0.9) addTask(doc, { id: `t${n}-${int(1e6)}`, title: `task ${n}`, assignee: "", status: "open", due: "" });
     else {
       const tasks = doc.getArray<Y.Map<string>>(TASKS);

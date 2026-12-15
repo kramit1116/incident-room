@@ -14,7 +14,7 @@ import {
 import { addTimelineEntry, mayWrite, readTimeline, type Role } from "@incident-room/shared";
 import { NullBus, type Bus, type BusMessage } from "./bus.js";
 import { MSG_AWARENESS, MSG_SYNC } from "./protocol.js";
-import { SIGNATURE_HEADER, TIMESTAMP_HEADER, parseAlert, signatureHash, verifySignature } from "./webhook.js";
+import { SIGNATURE_HEADER, TIMESTAMP_HEADER, matchingSecret, parseAlert, signatureHash, verifySignature } from "./webhook.js";
 
 export interface SyncServerOptions {
   pool: pg.Pool;
@@ -25,6 +25,8 @@ export interface SyncServerOptions {
   bus?: Bus;
   /** Write a snapshot after this many stored updates since the last one. */
   snapshotEvery?: number;
+  /** How often every open connection's session and role are checked again (ms). Default 30 000; 0 turns it off. */
+  recheckMs?: number;
 }
 
 interface Conn {
@@ -33,6 +35,8 @@ interface Conn {
   tenantId: string;
   role: Role;
   awarenessIds: Set<number>;
+  token: string; // checked again on a timer: a signed-out or removed user must not keep reading
+  name: string; // display name, which is the only author a timeline entry from this connection may carry
 }
 
 /** One in-memory copy of an incident's document, shared by every connection to this server. */
@@ -40,6 +44,8 @@ class Room {
   readonly doc = new Y.Doc();
   readonly awareness = new awarenessProtocol.Awareness(this.doc);
   readonly conns = new Set<Conn>();
+  /** A copy of the document used to look at an update before it is stored; rebuilt when an update is refused. */
+  scratch = new Y.Doc();
   lastSeq = 0;
   baseSeq = 0; // the snapshot this copy was started from
   sinceSnapshot = 0;
@@ -56,12 +62,18 @@ export class SyncServer {
   private readonly bus: Bus;
   private readonly snapshotEvery: number;
   private readonly snapshotting = new Set<string>();
+  private recheckTimer: NodeJS.Timeout | undefined;
 
   constructor(private readonly opts: SyncServerOptions) {
     this.log = opts.log ?? (() => undefined);
     this.bus = opts.bus ?? new NullBus();
     this.snapshotEvery = opts.snapshotEvery ?? 200;
     this.bus.onReconnect(() => void this.catchUpAll());
+    const every = opts.recheckMs ?? 30_000;
+    if (every > 0) {
+      this.recheckTimer = setInterval(() => void this.recheckConnections(), every);
+      this.recheckTimer.unref();
+    }
     this.http = createServer((req, res) => {
       if (req.url === "/healthz") {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, rooms: this.rooms.size }));
@@ -73,7 +85,7 @@ export class SyncServer {
       this.authenticate(req).then(
         (conn) => {
           if (!conn) return this.reject(socket, 403);
-          this.wss.handleUpgrade(req, socket, head, (ws) => this.attach(ws, conn.incidentId, conn.tenantId, conn.userId, conn.role));
+          this.wss.handleUpgrade(req, socket, head, (ws) => this.attach(ws, conn.incidentId, conn.tenantId, conn.userId, conn.role, conn.token, conn.name));
         },
         () => this.reject(socket, 500),
       );
@@ -90,10 +102,35 @@ export class SyncServer {
   }
 
   async close(): Promise<void> {
+    clearInterval(this.recheckTimer);
     for (const ws of this.wss.clients) ws.terminate();
     await new Promise<void>((ok) => this.wss.close(() => ok()));
     await new Promise<void>((ok) => this.http.close(() => ok()));
     await this.bus.close();
+  }
+
+  /**
+   * Read access is checked when the socket opens, so it is checked again here: a connection whose session ended or whose
+   * member was removed is closed with 4403, and one whose role changed gets the new role (a demoted responder can read,
+   * but its next edit is refused). The check runs every `recheckMs`, so revocation takes effect within that time.
+   */
+  async recheckConnections(): Promise<void> {
+    for (const pending of [...this.rooms.values()]) {
+      const room = await pending.catch(() => null);
+      if (!room) continue;
+      for (const conn of [...room.conns]) {
+        try {
+          const user = await userForSession(this.opts.pool, conn.token);
+          const role = user && user.id === conn.userId ? await roleIn(this.opts.pool, room.tenantId, conn.userId) : null;
+          if (!role) {
+            this.log("conn.revoked", { incidentId: room.incidentId, userId: conn.userId });
+            conn.ws.close(4403, "your access to this incident ended");
+          } else conn.role = role;
+        } catch (err) {
+          this.log("conn.recheck-error", { error: String(err) }); // keep the connection; the next round tries again
+        }
+      }
+    }
   }
 
   /** Test and benchmark hook: how many rooms are in memory. */
@@ -119,7 +156,7 @@ export class SyncServer {
     const tenantId = await incidentTenant(this.opts.pool, incidentId);
     if (!tenantId) return null;
     const role = await roleIn(this.opts.pool, tenantId, user.id); // a non-member gets null: same answer as "no such incident"
-    return role ? { incidentId, tenantId, userId: user.id, role } : null;
+    return role ? { incidentId, tenantId, userId: user.id, role, token, name: user.displayName } : null;
   }
 
   private room(incidentId: string, tenantId: string, userId: string): Promise<Room> {
@@ -151,9 +188,9 @@ export class SyncServer {
     return room;
   }
 
-  private attach(ws: WebSocket, incidentId: string, tenantId: string, userId: string, role: Role): void {
+  private attach(ws: WebSocket, incidentId: string, tenantId: string, userId: string, role: Role, token: string, name: string): void {
     ws.binaryType = "arraybuffer";
-    const conn: Conn = { ws, userId, tenantId, role, awarenessIds: new Set() };
+    const conn: Conn = { ws, userId, tenantId, role, awarenessIds: new Set(), token, name };
     const ready = this.room(incidentId, tenantId, userId);
     // Handlers are registered before the room has loaded: the client's first message arrives right after the upgrade,
     // and a message with no listener is lost. The chain also keeps one connection's messages strictly in order.
@@ -199,6 +236,16 @@ export class SyncServer {
     if (type === MSG_SYNC) return this.onSync(room, conn, dec);
     if (type === MSG_AWARENESS) {
       const update = decoding.readVarUint8Array(dec);
+      const claimed = awarenessIdsOf(update);
+      if (!claimed) return; // not a valid awareness update
+      for (const [id, name] of claimed) {
+        const owned = conn.awarenessIds.has(id);
+        const taken = !owned && [...room.conns].some((c) => c !== conn && c.awarenessIds.has(id));
+        if (taken || (name !== null && name !== conn.name)) {
+          this.log("awareness.refused", { incidentId: room.incidentId, userId: conn.userId });
+          return; // someone else's client id, or another person's name: ignored
+        }
+      }
       const before = new Set(room.awareness.getStates().keys());
       awarenessProtocol.applyAwarenessUpdate(room.awareness, update, conn);
       // remember which client ids belong to this connection so they are removed when it closes
@@ -281,7 +328,18 @@ export class SyncServer {
       conn.ws.close(4403, "read-only: your role cannot edit this incident");
       return;
     }
-    await this.accept(room, update, conn.userId, "client", conn);
+    if (forgedTimeline(room, update, conn.name)) {
+      this.log("update.forged-author", { incidentId: room.incidentId, userId: conn.userId });
+      room.scratch = rebuild(room.doc);
+      conn.ws.close(4403, "a timeline entry names someone else as its author");
+      return;
+    }
+    try {
+      await this.accept(room, update, conn.userId, "client", conn);
+    } catch (err) {
+      room.scratch = rebuild(room.doc); // the scratch copy already holds an update that was not stored
+      throw err;
+    }
   }
 
   /**
@@ -328,13 +386,15 @@ export class SyncServer {
         this.log("webhook.rejected", { tenantId, reason: why ?? "unknown-tenant" });
         return reply(why === "stale-timestamp" ? 400 : 401, { error: "rejected", reason: why === "stale-timestamp" ? why : "bad-signature" });
       }
+      // parse before recording: a payload that is refused is not a delivery, so the sender may retry the same request
+      const alert = parseAlert(body);
+      if (!alert) return reply(400, { error: "invalid payload" });
       if (!(await recordDelivery(this.opts.pool, tenantId, signatureHash(sig!)))) {
         this.log("webhook.replayed", { tenantId });
         return reply(409, { error: "this delivery was already accepted" });
       }
-      const alert = parseAlert(body);
-      if (!alert) return reply(400, { error: "invalid payload" });
-      const actsAs = endpoints[0]!.actsAs;
+      // the alert is written as the user of the endpoint whose secret signed it, not of the first endpoint
+      const actsAs = endpoints[matchingSecret(endpoints.map((e) => e.secret), req.headers[TIMESTAMP_HEADER] as string, sig!, body)]!.actsAs;
       let incidentId = alert.incidentId ?? (await openIncidentId(this.opts.pool, tenantId, actsAs));
       if (alert.incidentId && (await incidentTenant(this.opts.pool, alert.incidentId)) !== tenantId) return reply(404, { error: "no such incident" });
       let created = false;
@@ -369,6 +429,51 @@ export class SyncServer {
 }
 
 /** An update with no structs and an empty delete set encodes as two zero bytes. */
+/** Client ids and the `user.name` of each state in an awareness update (null when a state has no name, or is a removal). */
+function awarenessIdsOf(update: Uint8Array): Map<number, string | null> | null {
+  try {
+    const d = decoding.createDecoder(update);
+    const out = new Map<number, string | null>();
+    for (let n = decoding.readVarUint(d); n > 0; n--) {
+      const id = decoding.readVarUint(d);
+      decoding.readVarUint(d); // clock
+      const state: unknown = JSON.parse(decoding.readVarString(d));
+      const name = (state as { user?: { name?: unknown } } | null)?.user?.name;
+      out.set(id, typeof name === "string" ? name : null);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function rebuild(doc: Y.Doc): Y.Doc {
+  const copy = new Y.Doc();
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+  return copy;
+}
+
+/** True when the update adds a timeline entry whose author is not `name`. The update is applied to the scratch copy. */
+function forgedTimeline(room: Room, update: Uint8Array, name: string): boolean {
+  Y.applyUpdate(room.scratch, Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(room.scratch))); // catch up first
+  let forged = false;
+  const timeline = room.scratch.getArray<Y.Map<string>>("timeline");
+  const watch = (ev: Y.YArrayEvent<Y.Map<string>>) => {
+    for (const item of ev.changes.added) {
+      for (const m of item.content.getContent() as unknown[]) {
+        if (m instanceof Y.Map && m.get("author") !== name) forged = true;
+      }
+    }
+  };
+  timeline.observe(watch);
+  try {
+    Y.applyUpdate(room.scratch, update);
+  } finally {
+    timeline.unobserve(watch);
+  }
+  return forged;
+}
+
 function isEmptyUpdate(u: Uint8Array): boolean {
   return u.length === 2 && u[0] === 0 && u[1] === 0;
 }
