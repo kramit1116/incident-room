@@ -14,7 +14,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (!inc) return new NextResponse("Not found", { status: 404 });
   const doc = await docAt(tenant, user.id, id, null);
   const html = renderReportHtml(
-    { title: inc.title, severity: inc.severity, status: inc.status, createdAt: inc.createdAt.toISOString(), closedAt: null, generatedAt: new Date().toISOString() },
+    { title: inc.title, severity: inc.severity, status: inc.status, createdAt: inc.createdAt.toISOString(), closedAt: inc.closedAt?.toISOString() ?? null, generatedAt: new Date().toISOString() },
     doc,
   );
   if (new URL(req.url).searchParams.get("format") !== "pdf") {

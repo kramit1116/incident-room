@@ -7,6 +7,7 @@ export interface Incident {
   severity: number;
   status: "open" | "resolved";
   createdAt: Date;
+  closedAt: Date | null;
 }
 
 const toIncident = (r: Record<string, unknown>): Incident => ({
@@ -15,6 +16,7 @@ const toIncident = (r: Record<string, unknown>): Incident => ({
   severity: r.severity as number,
   status: r.status as "open" | "resolved",
   createdAt: r.created_at as Date,
+  closedAt: (r.closed_at as Date | null) ?? null,
 });
 
 export async function createIncident(pool: pg.Pool, tenantId: string, userId: string, title: string, severity = 3): Promise<Incident> {
@@ -48,6 +50,37 @@ export async function resolveIncident(pool: pg.Pool, tenantId: string, userId: s
       await tx.query("INSERT INTO audit (tenant_id, actor, action, target) VALUES ($1, $2, 'incident.resolve', $3)", [tenantId, userId, incidentId]);
     }
     return (r.rowCount ?? 0) > 0;
+  });
+}
+
+export interface Member { userId: string; displayName: string; email: string; role: string }
+
+export async function listMembers(pool: pg.Pool, tenantId: string, userId: string): Promise<Member[]> {
+  return withTenant(pool, tenantId, userId, async (tx) => {
+    const r = await tx.query(
+      "SELECT m.user_id, m.role, u.display_name, u.email FROM memberships m JOIN users u ON u.id = m.user_id ORDER BY u.display_name",
+    );
+    return r.rows.map((x) => ({ userId: x.user_id, displayName: x.display_name, email: x.email, role: x.role }));
+  });
+}
+
+/** Admin only (row-level security). The last admin cannot be demoted or removed, so a tenant is never left without one. */
+export async function setMemberRole(pool: pg.Pool, tenantId: string, adminId: string, targetId: string, role: string | null): Promise<void> {
+  await withTenant(pool, tenantId, adminId, async (tx) => {
+    await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('members:' || $1::text, 0))", [tenantId]); // two admins demoting each other must not both pass
+    const cur = await tx.query("SELECT role FROM memberships WHERE user_id = $1", [targetId]);
+    if (!cur.rows[0]) throw new Error("not a member");
+    if (cur.rows[0].role === "admin" && role !== "admin") {
+      const n = await tx.query("SELECT count(*)::int AS n FROM memberships WHERE role = 'admin'");
+      if (n.rows[0].n <= 1) throw new Error("the last admin cannot be demoted or removed");
+    }
+    const r = role === null
+      ? await tx.query("DELETE FROM memberships WHERE user_id = $1", [targetId])
+      : await tx.query("UPDATE memberships SET role = $2 WHERE user_id = $1", [targetId, role]);
+    if (!r.rowCount) throw new Error("not permitted");
+    await tx.query("INSERT INTO audit (tenant_id, actor, action, target, detail) VALUES ($1, $2, $3, $4, $5)", [
+      tenantId, adminId, role === null ? "member.remove" : "member.role", targetId, JSON.stringify({ role }),
+    ]);
   });
 }
 

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  acceptInvitation, appendUpdateTx, createIncident, createTenant, invite, latestSnapshot, loadUpdates, roleIn, signUp,
+  acceptInvitation, appendUpdateTx, auditTrail, createIncident, createTenant, invite, latestSnapshot, listIncidents, loadUpdates,
+  resolveIncident, roleIn, setMemberRole, signUp,
   withTenant, writeSnapshot,
 } from "../src/index.js";
 import { dbAvailable, freshDb } from "./helpers.js";
@@ -76,5 +77,40 @@ d("fixes from the review (Postgres)", () => {
     const rest = await loadUpdates(env.pool, t, a, inc.id, s!.lastSeq);
     expect([...s!.data, ...rest.flatMap((u) => [...u.data])].sort()).toEqual([1, 2]);
     expect(s!.lastSeq).toBeGreaterThanOrEqual(1);
+  });
+});
+
+d("members and incidents (Postgres)", () => {
+  let env: Awaited<ReturnType<typeof freshDb>>;
+  afterAll(async () => env?.drop());
+  beforeAll(async () => {
+    env = await freshDb();
+  });
+
+  it("an admin changes and removes roles; others cannot; the last admin stays", async () => {
+    const a = (await signUp(env.pool, "m1@x.test", "M1", pw)).id;
+    const b = (await signUp(env.pool, "m2@x.test", "M2", pw)).id;
+    const t = await createTenant(env.pool, a, "MT");
+    await acceptInvitation(env.pool, b, await invite(env.pool, t, a, "m2@x.test", "commander"));
+    await expect(setMemberRole(env.pool, t, b, a, "viewer")).rejects.toThrow(); // a commander cannot change roles
+    await setMemberRole(env.pool, t, a, b, "responder");
+    expect(await roleIn(env.pool, t, b)).toBe("responder");
+    await expect(setMemberRole(env.pool, t, a, a, "viewer")).rejects.toThrow(/last admin/);
+    await expect(setMemberRole(env.pool, t, a, a, null)).rejects.toThrow(/last admin/);
+    await setMemberRole(env.pool, t, a, b, null);
+    expect(await roleIn(env.pool, t, b)).toBeNull();
+    const actions = (await auditTrail(env.pool, t, a)).map((x) => x.action);
+    expect(actions).toContain("member.role");
+    expect(actions).toContain("member.remove");
+  });
+
+  it("a resolved incident carries its closing time", async () => {
+    const a = (await signUp(env.pool, "m3@x.test", "M3", pw)).id;
+    const t = await createTenant(env.pool, a, "CT");
+    const inc = await createIncident(env.pool, t, a, "x", 2);
+    expect(inc.closedAt).toBeNull();
+    await resolveIncident(env.pool, t, a, inc.id);
+    const [after] = await listIncidents(env.pool, t, a);
+    expect(after!.closedAt).toBeInstanceOf(Date);
   });
 });
