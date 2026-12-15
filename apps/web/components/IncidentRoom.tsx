@@ -29,6 +29,24 @@ export function IncidentRoom({ incidentId, title, userName, canEdit, syncUrl }: 
   );
   const { doc, awareness } = provider;
   const { timeline, tasks } = useIncidentData(doc);
+  const [authors, setAuthors] = useState<Record<string, string>>({});
+  // The "By" column is the server's record of who sent the update that created the entry (name and e-mail), fetched again
+  // when an entry we have no record for appears; the `author` field inside the document is never shown.
+  const missing = timeline.some((e) => e.key !== undefined && authors[e.key] === undefined);
+  useEffect(() => {
+    if (!missing) return;
+    let stop = false;
+    let tries = 0;
+    const load = async () => {
+      try {
+        const res = await fetch(`/api/incidents/${incidentId}/authors`);
+        if (res.ok && !stop) setAuthors((await res.json() as { authors: Record<string, string> }).authors);
+      } catch { /* offline: the next change retries */ }
+      if (!stop && ++tries < 5) timer = setTimeout(load, 800 * tries);
+    };
+    let timer = setTimeout(load, 200);
+    return () => { stop = true; clearTimeout(timer); };
+  }, [missing, incidentId, timeline.length]);
   const [peers, setPeers] = useState<{ id: number; name: string; colour: string; section: string }[]>([]);
 
   useEffect(() => {
@@ -94,7 +112,7 @@ export function IncidentRoom({ incidentId, title, userName, canEdit, syncUrl }: 
               <caption className="sr">Timeline in event order</caption>
               <thead><tr><th scope="col">Time (UTC)</th><th scope="col">Kind</th><th scope="col">What happened</th><th scope="col">By</th></tr></thead>
               <tbody>{timeline.map((e, i) => (
-                <tr key={i}><td>{e.time.slice(11, 19)}</td><td>{e.kind}</td><td>{e.text}</td><td>{e.author}</td></tr>
+                <tr key={i}><td>{e.time.slice(11, 19)}</td><td>{e.kind}</td><td>{e.text}</td><td>{e.key !== undefined ? authors[e.key] ?? "checking…" : "unknown"}</td></tr>
               ))}</tbody>
             </table>
           )}
