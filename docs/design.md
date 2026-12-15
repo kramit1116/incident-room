@@ -222,3 +222,11 @@ Nothing yet.
   were injected (counts in the results file) and the check compares against the stored log, not only between clients.
 - M2: a message that arrives while a room is still loading was lost, because the listener was attached after the first `await`.
   Found by the first two-client test; listeners are now attached before loading and the messages queue behind it.
+
+## 11. Changes after review (2026-12-15)
+
+- **Invitations (RLS).** `inv_admin` now compares `role_rank(role)` with the inviter's rank, in both `USING` and `WITH CHECK`; `accept_invitation` keeps the higher of the old and the invited role. Rejected: checking this only in the route, because the route is not the security boundary.
+- **Snapshots vs late commits.** `seq` is taken at insert time but rows appear at commit, so a snapshot could cover a seq while a lower one was still in flight. Chosen: a per-incident advisory lock held by every insert until commit and taken by `writeSnapshot` before it reads, so commit order equals seq order per incident. Rejected: reading `xmin` of rows (unsafe when a long transaction takes its xid before another and its seq after), and a per-incident counter (needs a hot row). The cost is serialised writes per incident; the regression test fails without the lock.
+- **Authorship.** Updates are applied to a scratch copy first; a timeline entry whose author is not the sender's display name closes the socket (4403) and nothing is stored. Awareness ids are bound to the connection that first used them. The timeline time stays a claim (offline entries are legitimate).
+- **Revocation.** Sessions and roles of open sockets are rechecked on a timer (`recheckMs`, 30 s). Rejected: a bus message on every membership change (the web app and the sync servers would need a shared channel for one rare event).
+- **Operations.** Idle rooms are dropped after 60 s, `/metrics` on the sync server, optional Origin allow-list (`ALLOWED_ORIGINS`), pinned Mailpit, webhook deliveries pruned, delivery recorded only after the payload parses, alerts written as the matching endpoint's user.

@@ -67,8 +67,11 @@ took 179 ms on average, 505 ms at most. This tests this implementation with thes
 general. A seed fixes the edits and the choice of faults, not their exact timing.
 
 **Edit propagation** (`results/propagation.json`): edit on a client of server 1 to its arrival at a client of server 2 through
-Redis, 200 probes per level. With no other editors p50 3.8 ms, p95 5.7 ms; with 60 other editors typing once a second p95
-35 ms; with 120, p95 148 ms and p99 612 ms. No probe was lost.
+Redis, 200 probes per level. With no other editors p50 5.0 ms, p95 7.8 ms; with 60 other editors typing once a second p95
+66 ms; with 120, p95 799 ms and p99 1,003 ms. No probe was lost. An earlier run (before the review fixes, other machine
+load) gave 148 ms at 120 editors; the same benchmark on the pre-fix commit on the machine used for this run gave 818 ms,
+so the spread comes from the machine, not from the fixes. The capacity and convergence numbers below were measured before
+the review fixes and were not rerun; the chaos test (3 seeds) passes with them.
 
 **Concurrent editors per server** (`results/capacity.json`): one incident, every editor making two edits a second. p95
 propagation stayed under 250 ms up to 100 editors (200 edits/s; p95 227 ms) and was 2.0 s at 200. The server process used
@@ -90,6 +93,19 @@ the clients and in the stored log (5 runs).
 - `e2e/run.ts`: two real browsers editing together, offline edit and merge, a role revoked while offline, a viewer, keyboard-only
   entry, axe (no serious or critical violations on three pages), no horizontal scrolling at 390, 820 and 1440 px, replay, report.
 
+To rerun a benchmark: start Postgres and Redis, set `TEST_ADMIN_URL` (a superuser URL) and `TEST_REDIS_URL`, then in
+`packages/sync` run `npx tsx bench/<name>.ts` with `<name>` one of `convergence`, `propagation`, `capacity`, `recovery`.
+
+## Access and audit
+
+Roles are enforced by row-level security in Postgres, not only in the app: a commander can invite up to their own role
+(never admin), accepting an invitation never lowers a role, audit rows can only name the caller as actor, and an admin
+changes or removes members on `/team` (the last admin cannot be removed). The same page shows the audit trail to
+commanders and admins. The sync server checks every open socket's session and role again every 30 s, so a signed-out or
+removed member is disconnected within that time (not instantly). Timeline entries must carry the sender's display name as
+author, and a client cannot use another connection's awareness id. The timeline `time` is the time the sender says the
+event happened (offline entries need that), so treat it as a claim; the author is checked, the time is not.
+
 ## Limits
 
 - Sign-in is e-mail and password with server-side sessions, not Auth.js (design section 10). No e-mail is sent: an invitation
@@ -100,6 +116,10 @@ the clients and in the stored log (5 runs).
 - The load tests do not find the server's limit (see above); no test runs on more than one machine.
 - PDF export needs a Chromium binary (`CHROMIUM_PATH`); the HTML report always works.
 - Screen-reader behaviour of the collaborative editor was not tested by hand, only with axe and the keyboard.
+- An invitation link is the credential: sign-up does not verify the e-mail address it is bound to.
+- Writes to one incident are serialised by a per-incident lock so that snapshots cannot skip a late commit; that is
+  fine for the measured loads, and a hot incident with thousands of writers per second would need a different design.
+- Sign-in has no attempt limit.
 - The docker images were not built in the development session (registry access is blocked there); CI builds them.
 
 ## Licence
