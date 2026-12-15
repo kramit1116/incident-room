@@ -30,4 +30,4 @@
 - Not rerun: capacity and convergence benchmarks (see README).
 
 ## Fix round 2 (recheck df8241e)
-- R1 entries are append-only (deep observer), display names unique (migration 002); R2 versioned migrations; `pnpm check` 54 tests, e2e 34 checks pass locally. CI run recorded below.
+- R1 entries are append-only (deep observer), display names unique (migration 002); R2 versioned migrations; `pnpm check` 54 tests, e2e 34 checks pass locally. CI green on claude/ci: run 49499418851 (checks, web build, e2e 34 checks, docker compose up).
