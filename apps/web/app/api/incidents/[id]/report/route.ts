@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { incidentTenant, listIncidents, roleIn } from "@incident-room/db";
 import { renderReportHtml } from "@incident-room/shared";
-import { docAt } from "../../../../../lib/doc-load";
+import { docWithAuthors } from "../../../../../lib/doc-load";
 import { currentUser, pool } from "../../../../../lib/server";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -12,10 +12,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (!tenant || !(await roleIn(pool(), tenant, user.id))) return new NextResponse("Not found", { status: 404 });
   const inc = (await listIncidents(pool(), tenant, user.id)).find((i) => i.id === id);
   if (!inc) return new NextResponse("Not found", { status: 404 });
-  const doc = await docAt(tenant, user.id, id, null);
+  const { doc, provenance, directory } = await docWithAuthors(tenant, user.id, id, null);
   const html = renderReportHtml(
     { title: inc.title, severity: inc.severity, status: inc.status, createdAt: inc.createdAt.toISOString(), closedAt: inc.closedAt?.toISOString() ?? null, generatedAt: new Date().toISOString() },
     doc,
+    { provenance, directory },
   );
   if (new URL(req.url).searchParams.get("format") !== "pdf") {
     return new NextResponse(html, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" } });

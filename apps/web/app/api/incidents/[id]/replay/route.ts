@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import * as Y from "yjs";
 import { incidentTenant, roleIn, updateIndex } from "@incident-room/db";
-import { readNotesText, readTasks, readTimeline } from "@incident-room/shared";
-import { docAt } from "../../../../../lib/doc-load";
+import { readNotesText, readTasks, readTimeline, withServerAuthors } from "@incident-room/shared";
+import { docWithAuthors } from "../../../../../lib/doc-load";
 import { currentUser, pool } from "../../../../../lib/server";
 
 /** GET ?at=<ISO time> returns the document as it was then; without `at` it returns the list of edit times for the slider. */
@@ -19,6 +19,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   }
   const when = new Date(at);
   if (Number.isNaN(when.getTime())) return NextResponse.json({ error: "bad time" }, { status: 400 });
-  const doc: Y.Doc = await docAt(tenant, user.id, id, when);
-  return NextResponse.json({ at: when.toISOString(), timeline: readTimeline(doc), tasks: readTasks(doc), notes: readNotesText(doc) });
+  const { doc, provenance, directory }: { doc: Y.Doc } & Awaited<ReturnType<typeof docWithAuthors>> = await docWithAuthors(tenant, user.id, id, when);
+  return NextResponse.json({ at: when.toISOString(), timeline: withServerAuthors(readTimeline(doc), provenance, directory), tasks: readTasks(doc), notes: readNotesText(doc) });
 }
