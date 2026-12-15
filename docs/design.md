@@ -204,3 +204,9 @@ fault test proves and what it does not (it tests this implementation with these 
 ## 10. What failed
 
 Nothing yet.
+- M1: the first version of the read policies only said `tenant_id = app.tenant_id`. The test "naming another tenant gives no rows"
+  showed that a user who sends another tenant's id (a bug in the caller, or a forged id) read that tenant's incidents:
+  the setting was trusted, not the membership. Every read and write policy now also requires that the current user is a member
+  (via `app_is_member()` / `app_has_role()`, security-definer so the memberships policy does not call itself). Lesson: RLS keyed
+  only on a setting protects against a forgotten filter, not against a wrong setting; the setting must be derived from the
+  session, and the policy must check membership as well.
