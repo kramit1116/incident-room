@@ -13,6 +13,8 @@ export class HeadlessClient {
   private ws: WebSocket | null = null;
   synced = false;
   closeCode: number | null = null;
+  private auto: { pick: () => string; delay: () => number } | null = null;
+  private stopped = false;
 
   constructor(public url: string, doc = new Y.Doc()) {
     this.doc = doc;
@@ -63,14 +65,35 @@ export class HeadlessClient {
         }
       });
       ws.on("close", (code) => {
-        this.closeCode = code;
+        if (this.ws === ws) this.closeCode = code;
         if (!this.synced) fail(new Error(`closed before sync (${code})`));
+        if (this.ws === ws) this.onClosed?.();
       });
       ws.on("error", (e) => {
         if (!this.synced) fail(e);
       });
     });
   }
+
+  /**
+   * Keep the connection alive: after any close, connect again to the URL `pick()` returns (a load balancer would choose a
+   * server) after `delay()` ms. Edits made while disconnected stay in the document and flow out when the state vectors are
+   * exchanged on the next connection.
+   */
+  keepAlive(pick: () => string, delay: () => number): void {
+    this.auto = { pick, delay };
+    this.stopped = false;
+    const loop = () => {
+      if (this.stopped || !this.auto) return;
+      this.url = this.auto.pick();
+      this.connect().catch(() => undefined);
+    };
+    this.onClosed = () => {
+      if (!this.stopped) setTimeout(loop, this.auto?.delay() ?? 500);
+    };
+    loop();
+  }
+  private onClosed: (() => void) | null = null;
 
   private send(data: Uint8Array): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(data);
@@ -80,7 +103,12 @@ export class HeadlessClient {
     this.ws?.terminate();
   }
 
+  get connected(): boolean {
+    return this.synced && this.ws?.readyState === WebSocket.OPEN;
+  }
+
   destroy(): void {
+    this.stopped = true;
     this.disconnect();
     this.awareness.destroy();
     this.doc.destroy();
