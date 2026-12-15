@@ -217,6 +217,7 @@ $$;
 CREATE FUNCTION record_delivery(p_tenant uuid, p_hash text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
+  DELETE FROM webhook_deliveries WHERE received_at < now() - interval '15 minutes'; -- older than the signature window
   INSERT INTO webhook_deliveries (tenant_id, signature_hash) VALUES (p_tenant, p_hash);
   RETURN true;
 EXCEPTION WHEN unique_violation THEN
