@@ -77,12 +77,13 @@ export async function appendUpdate(
 }
 
 export async function loadUpdates(
-  pool: pg.Pool, tenantId: string, userId: string, incidentId: string, afterSeq = 0,
+  pool: pg.Pool, tenantId: string, userId: string, incidentId: string, afterSeq = 0, until: Date | null = null,
 ): Promise<{ seq: number; data: Uint8Array; createdAt: Date; author: string | null }[]> {
   return withTenant(pool, tenantId, userId, async (tx) => {
-    const r = await tx.query("SELECT seq, data, created_at, author FROM updates WHERE incident_id = $1 AND seq > $2 ORDER BY seq", [
-      incidentId, afterSeq,
-    ]);
+    const r = await tx.query(
+      "SELECT seq, data, created_at, author FROM updates WHERE incident_id = $1 AND seq > $2 AND ($3::timestamptz IS NULL OR created_at <= $3) ORDER BY seq",
+      [incidentId, afterSeq, until],
+    );
     return r.rows.map((x) => ({ seq: Number(x.seq), data: new Uint8Array(x.data), createdAt: x.created_at, author: x.author }));
   });
 }
@@ -119,5 +120,18 @@ export async function writeSnapshot(
       incidentId, tenantId, last, Buffer.from(merge(blobs)),
     ]);
     return last;
+  });
+}
+
+/** Database time, so that replay points and stored `created_at` values come from the same clock. */
+export async function databaseNow(pool: pg.Pool): Promise<Date> {
+  return withoutTenant(pool, async (tx) => (await tx.query("SELECT clock_timestamp() AS now")).rows[0].now);
+}
+
+/** Every update of an incident with its author and time, for the replay slider and the audit view. */
+export async function updateIndex(pool: pg.Pool, tenantId: string, userId: string, incidentId: string) {
+  return withTenant(pool, tenantId, userId, async (tx) => {
+    const r = await tx.query("SELECT seq, author, source, created_at, length(data) AS bytes FROM updates WHERE incident_id = $1 ORDER BY seq", [incidentId]);
+    return r.rows.map((x) => ({ seq: Number(x.seq), author: x.author as string | null, source: x.source as string, createdAt: x.created_at as Date, bytes: Number(x.bytes) }));
   });
 }
