@@ -1,0 +1,391 @@
+{
+  "environment": {
+    "date": "2026-12-15T04:03:01.063Z",
+    "commit": "caf39ed",
+    "node": "v22.23.5",
+    "cpus": 4,
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "memoryGb": 16,
+    "platform": "linux 6.18.44-fc-v1782",
+    "note": "clients, servers, Postgres and Redis all run on this one machine"
+  },
+  "runs": 20,
+  "seconds_per_run": 10,
+  "servers": 3,
+  "clients": 8,
+  "edits_total": 4444,
+  "faults_total": {
+    "latency": 94,
+    "partition": 72,
+    "reset": 94,
+    "server-kill": 65
+  },
+  "failures": [],
+  "converge_ms": {
+    "max": 505,
+    "mean": 179
+  },
+  "note": "Timing of faults is not deterministic, so a seed fixes the edits and the choice of faults but not their exact interleaving; a failing seed is kept as a regression test but may not reproduce every time.",
+  "reports": [
+    {
+      "seed": 1,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 196,
+      "faults": {
+        "latency": 4,
+        "partition": 4,
+        "reset": 7,
+        "server-kill": 2
+      },
+      "converged": true,
+      "convergeMs": 304,
+      "equalToLog": true,
+      "storedUpdates": 184,
+      "detail": ""
+    },
+    {
+      "seed": 2,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 215,
+      "faults": {
+        "latency": 3,
+        "partition": 5,
+        "reset": 6,
+        "server-kill": 3
+      },
+      "converged": true,
+      "convergeMs": 103,
+      "equalToLog": true,
+      "storedUpdates": 203,
+      "detail": ""
+    },
+    {
+      "seed": 3,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 224,
+      "faults": {
+        "latency": 1,
+        "partition": 6,
+        "reset": 2,
+        "server-kill": 6
+      },
+      "converged": true,
+      "convergeMs": 102,
+      "equalToLog": true,
+      "storedUpdates": 194,
+      "detail": ""
+    },
+    {
+      "seed": 4,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 202,
+      "faults": {
+        "latency": 5,
+        "partition": 1,
+        "reset": 4,
+        "server-kill": 5
+      },
+      "converged": true,
+      "convergeMs": 211,
+      "equalToLog": true,
+      "storedUpdates": 184,
+      "detail": ""
+    },
+    {
+      "seed": 5,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 219,
+      "faults": {
+        "latency": 6,
+        "partition": 1,
+        "reset": 4,
+        "server-kill": 6
+      },
+      "converged": true,
+      "convergeMs": 403,
+      "equalToLog": true,
+      "storedUpdates": 176,
+      "detail": ""
+    },
+    {
+      "seed": 6,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 219,
+      "faults": {
+        "latency": 4,
+        "partition": 3,
+        "reset": 5,
+        "server-kill": 4
+      },
+      "converged": true,
+      "convergeMs": 102,
+      "equalToLog": true,
+      "storedUpdates": 196,
+      "detail": ""
+    },
+    {
+      "seed": 7,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 233,
+      "faults": {
+        "latency": 6,
+        "partition": 5,
+        "reset": 5,
+        "server-kill": 2
+      },
+      "converged": true,
+      "convergeMs": 103,
+      "equalToLog": true,
+      "storedUpdates": 221,
+      "detail": ""
+    },
+    {
+      "seed": 8,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 238,
+      "faults": {
+        "latency": 2,
+        "partition": 4,
+        "reset": 5,
+        "server-kill": 4
+      },
+      "converged": true,
+      "convergeMs": 103,
+      "equalToLog": true,
+      "storedUpdates": 213,
+      "detail": ""
+    },
+    {
+      "seed": 9,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 218,
+      "faults": {
+        "latency": 4,
+        "partition": 5,
+        "reset": 3,
+        "server-kill": 4
+      },
+      "converged": true,
+      "convergeMs": 103,
+      "equalToLog": true,
+      "storedUpdates": 196,
+      "detail": ""
+    },
+    {
+      "seed": 10,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 229,
+      "faults": {
+        "latency": 3,
+        "partition": 2,
+        "reset": 8,
+        "server-kill": 3
+      },
+      "converged": true,
+      "convergeMs": 505,
+      "equalToLog": true,
+      "storedUpdates": 223,
+      "detail": ""
+    },
+    {
+      "seed": 11,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 221,
+      "faults": {
+        "latency": 6,
+        "partition": 3,
+        "reset": 5,
+        "server-kill": 4
+      },
+      "converged": true,
+      "convergeMs": 405,
+      "equalToLog": true,
+      "storedUpdates": 212,
+      "detail": ""
+    },
+    {
+      "seed": 12,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 237,
+      "faults": {
+        "latency": 5,
+        "partition": 2,
+        "reset": 6,
+        "server-kill": 3
+      },
+      "converged": true,
+      "convergeMs": 103,
+      "equalToLog": true,
+      "storedUpdates": 193,
+      "detail": ""
+    },
+    {
+      "seed": 13,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 218,
+      "faults": {
+        "latency": 5,
+        "partition": 4,
+        "reset": 8,
+        "server-kill": 0
+      },
+      "converged": true,
+      "convergeMs": 103,
+      "equalToLog": true,
+      "storedUpdates": 210,
+      "detail": ""
+    },
+    {
+      "seed": 14,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 224,
+      "faults": {
+        "latency": 8,
+        "partition": 1,
+        "reset": 5,
+        "server-kill": 4
+      },
+      "converged": true,
+      "convergeMs": 104,
+      "equalToLog": true,
+      "storedUpdates": 190,
+      "detail": ""
+    },
+    {
+      "seed": 15,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 226,
+      "faults": {
+        "latency": 4,
+        "partition": 6,
+        "reset": 1,
+        "server-kill": 5
+      },
+      "converged": true,
+      "convergeMs": 204,
+      "equalToLog": true,
+      "storedUpdates": 207,
+      "detail": ""
+    },
+    {
+      "seed": 16,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 235,
+      "faults": {
+        "latency": 6,
+        "partition": 3,
+        "reset": 3,
+        "server-kill": 3
+      },
+      "converged": true,
+      "convergeMs": 104,
+      "equalToLog": true,
+      "storedUpdates": 211,
+      "detail": ""
+    },
+    {
+      "seed": 17,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 225,
+      "faults": {
+        "latency": 4,
+        "partition": 5,
+        "reset": 2,
+        "server-kill": 2
+      },
+      "converged": true,
+      "convergeMs": 103,
+      "equalToLog": true,
+      "storedUpdates": 203,
+      "detail": ""
+    },
+    {
+      "seed": 18,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 211,
+      "faults": {
+        "latency": 2,
+        "partition": 3,
+        "reset": 5,
+        "server-kill": 3
+      },
+      "converged": true,
+      "convergeMs": 104,
+      "equalToLog": true,
+      "storedUpdates": 199,
+      "detail": ""
+    },
+    {
+      "seed": 19,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 229,
+      "faults": {
+        "latency": 7,
+        "partition": 5,
+        "reset": 6,
+        "server-kill": 1
+      },
+      "converged": true,
+      "convergeMs": 105,
+      "equalToLog": true,
+      "storedUpdates": 221,
+      "detail": ""
+    },
+    {
+      "seed": 20,
+      "servers": 3,
+      "clients": 8,
+      "seconds": 10,
+      "edits": 225,
+      "faults": {
+        "latency": 9,
+        "partition": 4,
+        "reset": 4,
+        "server-kill": 1
+      },
+      "converged": true,
+      "convergeMs": 203,
+      "equalToLog": true,
+      "storedUpdates": 223,
+      "detail": ""
+    }
+  ]
+}

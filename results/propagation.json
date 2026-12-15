@@ -1,0 +1,57 @@
+{
+  "environment": {
+    "date": "2026-12-15T04:04:34.688Z",
+    "commit": "caf39ed",
+    "node": "v22.23.5",
+    "cpus": 4,
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "memoryGb": 16,
+    "platform": "linux 6.18.44-fc-v1782",
+    "note": "clients, servers, Postgres and Redis all run on this one machine"
+  },
+  "servers": 2,
+  "route": "client A -> server 1 -> Redis -> server 2 -> client B",
+  "edit_rate_per_background_editor": "1 per second",
+  "rows": [
+    {
+      "background_editors": 0,
+      "probes": 200,
+      "delivered": 200,
+      "lost": 0,
+      "p50_ms": 3.82,
+      "p95_ms": 5.69,
+      "p99_ms": 14.13,
+      "max_ms": 14.56
+    },
+    {
+      "background_editors": 20,
+      "probes": 200,
+      "delivered": 200,
+      "lost": 0,
+      "p50_ms": 4,
+      "p95_ms": 11.54,
+      "p99_ms": 22.44,
+      "max_ms": 42.58
+    },
+    {
+      "background_editors": 60,
+      "probes": 200,
+      "delivered": 200,
+      "lost": 0,
+      "p50_ms": 5.74,
+      "p95_ms": 35.28,
+      "p99_ms": 64.5,
+      "max_ms": 68.52
+    },
+    {
+      "background_editors": 120,
+      "probes": 200,
+      "delivered": 200,
+      "lost": 0,
+      "p50_ms": 14.77,
+      "p95_ms": 148.08,
+      "p99_ms": 612.3,
+      "max_ms": 674.83
+    }
+  ]
+}

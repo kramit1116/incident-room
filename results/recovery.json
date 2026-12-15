@@ -1,0 +1,68 @@
+{
+  "environment": {
+    "date": "2026-12-15T04:09:38.942Z",
+    "commit": "caf39ed",
+    "node": "v22.23.5",
+    "cpus": 4,
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "memoryGb": 16,
+    "platform": "linux 6.18.44-fc-v1782",
+    "note": "clients, servers, Postgres and Redis all run on this one machine"
+  },
+  "scenario": "40 editors on 2 servers; server 1 is killed with SIGKILL while everyone is typing (5 edits per second each); clients reconnect with 50-250 ms delay to a random server",
+  "max_reconnected_ms": 1929,
+  "max_in_sync_ms": 1966,
+  "edits_lost_total": 0,
+  "runs": [
+    {
+      "run": 1,
+      "clients": 40,
+      "edits_made": 560,
+      "reconnected_ms": 946,
+      "in_sync_ms": 980,
+      "edits_lost_in_clients": 0,
+      "edits_lost_in_stored_log": 0,
+      "since_start_ms": 34
+    },
+    {
+      "run": 2,
+      "clients": 40,
+      "edits_made": 760,
+      "reconnected_ms": 1929,
+      "in_sync_ms": 1966,
+      "edits_lost_in_clients": 0,
+      "edits_lost_in_stored_log": 0,
+      "since_start_ms": 27
+    },
+    {
+      "run": 3,
+      "clients": 40,
+      "edits_made": 520,
+      "reconnected_ms": 573,
+      "in_sync_ms": 668,
+      "edits_lost_in_clients": 0,
+      "edits_lost_in_stored_log": 0,
+      "since_start_ms": 21
+    },
+    {
+      "run": 4,
+      "clients": 40,
+      "edits_made": 560,
+      "reconnected_ms": 859,
+      "in_sync_ms": 896,
+      "edits_lost_in_clients": 0,
+      "edits_lost_in_stored_log": 0,
+      "since_start_ms": 33
+    },
+    {
+      "run": 5,
+      "clients": 40,
+      "edits_made": 560,
+      "reconnected_ms": 895,
+      "in_sync_ms": 926,
+      "edits_lost_in_clients": 0,
+      "edits_lost_in_stored_log": 0,
+      "since_start_ms": 28
+    }
+  ]
+}
