@@ -41,3 +41,4 @@
 
 ## Fix round 5 (R7, approved by the lead)
 - Sync server closes with 4403 any client update that leaves a pending struct or delete set in the scratch doc, storing and relaying nothing. `timelineProvenance` attributes an entry to the update that carried its struct (`Y.decodeUpdate`, client:clock ranges). Regression tests: `packages/shared/test/provenance.test.ts`, `packages/sync/test/authorship.test.ts` (pending struct refused). `pnpm check` 69 tests pass locally. CI not rerun yet.
+- CI green on claude/ci at 621d44e: run 49608068936.
