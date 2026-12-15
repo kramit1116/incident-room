@@ -31,3 +31,6 @@
 
 ## Fix round 2 (recheck df8241e)
 - R1 entries are append-only (deep observer), display names unique (migration 002); R2 versioned migrations; `pnpm check` 54 tests, e2e 34 checks pass locally. CI green on claude/ci: run 49499418851 (checks, web build, e2e 34 checks, docker compose up).
+
+## Fix round 3 (recheck 2fdf088)
+- R4 display names restricted to Latin script + NFKC (look-alike names rejected at sign-up, tests); R5 entries must be flat string records and nested changes are walked up and refused. `pnpm check` 63 tests pass locally. CI not rerun yet.
