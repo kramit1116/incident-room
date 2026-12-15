@@ -86,3 +86,38 @@ export async function loadUpdates(
     return r.rows.map((x) => ({ seq: Number(x.seq), data: new Uint8Array(x.data), createdAt: x.created_at, author: x.author }));
   });
 }
+
+export async function latestSnapshot(
+  pool: pg.Pool, tenantId: string, userId: string, incidentId: string,
+): Promise<{ lastSeq: number; data: Uint8Array } | null> {
+  return withTenant(pool, tenantId, userId, async (tx) => {
+    const r = await tx.query("SELECT last_seq, data FROM snapshots WHERE incident_id = $1 ORDER BY last_seq DESC LIMIT 1", [incidentId]);
+    return r.rows[0] ? { lastSeq: Number(r.rows[0].last_seq), data: new Uint8Array(r.rows[0].data) } : null;
+  });
+}
+
+/**
+ * Write a snapshot built from the database itself (the previous snapshot plus every later update), under an advisory
+ * lock so that only one server does it at a time. `merge` receives the stored blobs and returns the merged state; it is
+ * a parameter so this package does not depend on Yjs. Returns the sequence number covered, or null when another server
+ * is already doing it or nothing is new.
+ */
+export async function writeSnapshot(
+  pool: pg.Pool, tenantId: string, userId: string, incidentId: string, minNew: number,
+  merge: (blobs: Uint8Array[]) => Uint8Array,
+): Promise<number | null> {
+  return withTenant(pool, tenantId, userId, async (tx) => {
+    const lock = await tx.query("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS ok", [incidentId]);
+    if (!lock.rows[0].ok) return null;
+    const snap = await tx.query("SELECT last_seq, data FROM snapshots WHERE incident_id = $1 ORDER BY last_seq DESC LIMIT 1", [incidentId]);
+    const base = snap.rows[0] ? Number(snap.rows[0].last_seq) : 0;
+    const rows = await tx.query("SELECT seq, data FROM updates WHERE incident_id = $1 AND seq > $2 ORDER BY seq", [incidentId, base]);
+    if (rows.rowCount === null || rows.rowCount < minNew) return null;
+    const blobs = [...(snap.rows[0] ? [new Uint8Array(snap.rows[0].data)] : []), ...rows.rows.map((x) => new Uint8Array(x.data))];
+    const last = Number(rows.rows[rows.rows.length - 1].seq);
+    await tx.query("INSERT INTO snapshots (incident_id, tenant_id, last_seq, data) VALUES ($1, $2, $3, $4)", [
+      incidentId, tenantId, last, Buffer.from(merge(blobs)),
+    ]);
+    return last;
+  });
+}
