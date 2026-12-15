@@ -114,3 +114,15 @@ d("members and incidents (Postgres)", () => {
     expect(after!.closedAt).toBeInstanceOf(Date);
   });
 });
+
+d("migrations are versioned (Postgres)", () => {
+  it("every numbered file is applied once and recorded", async () => {
+    const env = await freshDb();
+    try {
+      const r = await env.admin.query("SELECT version FROM schema_migrations ORDER BY version");
+      expect(r.rows.map((x) => x.version)).toEqual(["001_schema.sql", "002_unique_display_names.sql"]);
+    } finally {
+      await env.drop();
+    }
+  });
+});
