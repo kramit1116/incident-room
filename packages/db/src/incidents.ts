@@ -124,13 +124,13 @@ export async function appendUpdateTx(
 
 export async function loadUpdates(
   pool: pg.Pool, tenantId: string, userId: string, incidentId: string, afterSeq = 0, until: Date | null = null,
-): Promise<{ seq: number; data: Uint8Array; createdAt: Date; author: string | null }[]> {
+): Promise<{ seq: number; data: Uint8Array; createdAt: Date; author: string | null; source: string }[]> {
   return withTenant(pool, tenantId, userId, async (tx) => {
     const r = await tx.query(
-      "SELECT seq, data, created_at, author FROM updates WHERE incident_id = $1 AND seq > $2 AND ($3::timestamptz IS NULL OR created_at <= $3) ORDER BY seq",
+      "SELECT seq, data, created_at, author, source FROM updates WHERE incident_id = $1 AND seq > $2 AND ($3::timestamptz IS NULL OR created_at <= $3) ORDER BY seq",
       [incidentId, afterSeq, until],
     );
-    return r.rows.map((x) => ({ seq: Number(x.seq), data: new Uint8Array(x.data), createdAt: x.created_at, author: x.author }));
+    return r.rows.map((x) => ({ seq: Number(x.seq), data: new Uint8Array(x.data), createdAt: x.created_at, author: x.author, source: x.source }));
   });
 }
 
@@ -180,6 +180,18 @@ export async function updateIndex(pool: pg.Pool, tenantId: string, userId: strin
   return withTenant(pool, tenantId, userId, async (tx) => {
     const r = await tx.query("SELECT seq, author, source, created_at, length(data) AS bytes FROM updates WHERE incident_id = $1 ORDER BY seq", [incidentId]);
     return r.rows.map((x) => ({ seq: Number(x.seq), author: x.author as string | null, source: x.source as string, createdAt: x.created_at as Date, bytes: Number(x.bytes) }));
+  });
+}
+
+/** Name and e-mail of every account that wrote an update of this incident, read from the account records (not from the document). */
+export async function incidentAuthors(
+  pool: pg.Pool, tenantId: string, userId: string, incidentId: string,
+): Promise<Record<string, { name: string; email: string }>> {
+  return withTenant(pool, tenantId, userId, async (tx) => {
+    const r = await tx.query(
+      "SELECT DISTINCT u.id, u.display_name, u.email FROM updates up JOIN users u ON u.id = up.author WHERE up.incident_id = $1", [incidentId],
+    );
+    return Object.fromEntries(r.rows.map((x) => [x.id as string, { name: x.display_name as string, email: x.email as string }]));
   });
 }
 
