@@ -135,3 +135,28 @@ export async function updateIndex(pool: pg.Pool, tenantId: string, userId: strin
     return r.rows.map((x) => ({ seq: Number(x.seq), author: x.author as string | null, source: x.source as string, createdAt: x.created_at as Date, bytes: Number(x.bytes) }));
   });
 }
+
+export async function createWebhookEndpoint(pool: pg.Pool, tenantId: string, adminId: string): Promise<{ id: string; secret: string }> {
+  const secret = (await import("node:crypto")).randomBytes(32).toString("base64url");
+  return withTenant(pool, tenantId, adminId, async (tx) => {
+    const r = await tx.query("INSERT INTO webhook_endpoints (tenant_id, secret, acts_as) VALUES ($1, $2, $3) RETURNING id", [tenantId, secret, adminId]);
+    await tx.query("INSERT INTO audit (tenant_id, actor, action, target) VALUES ($1, $2, 'webhook.create', $3)", [tenantId, adminId, r.rows[0].id]);
+    return { id: r.rows[0].id, secret };
+  });
+}
+
+export async function webhookSecrets(pool: pg.Pool, tenantId: string): Promise<{ secret: string; actsAs: string }[]> {
+  if (!/^[0-9a-f-]{36}$/i.test(tenantId)) return [];
+  return withoutTenant(pool, async (tx) => {
+    const r = await tx.query("SELECT secret, acts_as FROM webhook_secrets($1)", [tenantId]);
+    return r.rows.map((x) => ({ secret: x.secret as string, actsAs: x.acts_as as string }));
+  });
+}
+
+export async function recordDelivery(pool: pg.Pool, tenantId: string, signatureHash: string): Promise<boolean> {
+  return withoutTenant(pool, async (tx) => (await tx.query("SELECT record_delivery($1, $2) AS ok", [tenantId, signatureHash])).rows[0].ok);
+}
+
+export async function openIncidentId(pool: pg.Pool, tenantId: string, userId: string): Promise<string | null> {
+  return withTenant(pool, tenantId, userId, async (tx) => (await tx.query("SELECT id FROM incidents WHERE status = 'open' ORDER BY created_at DESC LIMIT 1")).rows[0]?.id ?? null);
+}

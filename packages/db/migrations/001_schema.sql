@@ -85,6 +85,21 @@ CREATE TABLE audit (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
+-- Alert intake: one signing secret per endpoint, and a record of every accepted delivery so a captured request cannot be replayed.
+CREATE TABLE webhook_endpoints (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  secret text NOT NULL,
+  acts_as uuid NOT NULL REFERENCES users(id), -- the member whose role the alert is written with
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE webhook_deliveries (
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  signature_hash text NOT NULL,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, signature_hash)
+);
+
 -- ---- row-level security ----
 CREATE FUNCTION app_tenant() RETURNS uuid LANGUAGE sql STABLE AS
   $$ SELECT nullif(current_setting('app.tenant_id', true), '')::uuid $$;
@@ -101,7 +116,7 @@ CREATE FUNCTION app_has_role(VARIADIC roles text[]) RETURNS boolean LANGUAGE sql
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['tenants', 'memberships', 'invitations', 'incidents', 'updates', 'snapshots', 'audit'] LOOP
+  FOREACH t IN ARRAY ARRAY['tenants', 'webhook_endpoints', 'webhook_deliveries', 'memberships', 'invitations', 'incidents', 'updates', 'snapshots', 'audit'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
   END LOOP;
@@ -110,6 +125,10 @@ END $$;
 -- Naming a tenant is not enough: the current user must be a member of it. Every read policy says so.
 CREATE FUNCTION app_is_member() RETURNS boolean LANGUAGE sql STABLE AS
   $$ SELECT app_has_role('viewer', 'responder', 'commander', 'admin') $$;
+
+CREATE POLICY wh_admin ON webhook_endpoints FOR ALL
+  USING (tenant_id = app_tenant() AND app_has_role('admin'))
+  WITH CHECK (tenant_id = app_tenant() AND app_has_role('admin'));
 
 CREATE POLICY tenant_read ON tenants FOR SELECT USING (id = app_tenant() AND app_is_member());
 
@@ -180,6 +199,22 @@ BEGIN
   RETURN NEXT;
 END $$;
 
+-- The webhook sender is not a user, so the secret is looked up before any tenant context exists.
+CREATE FUNCTION webhook_secrets(p_tenant uuid) RETURNS TABLE (secret text, acts_as uuid)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT secret, acts_as FROM webhook_endpoints WHERE tenant_id = p_tenant
+$$;
+
+-- True the first time a signature is seen for a tenant, false for every later one.
+CREATE FUNCTION record_delivery(p_tenant uuid, p_hash text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO webhook_deliveries (tenant_id, signature_hash) VALUES (p_tenant, p_hash);
+  RETURN true;
+EXCEPTION WHEN unique_violation THEN
+  RETURN false;
+END $$;
+
 -- ---- the application role ----
 -- (created by the setup code, which knows the password; grants are here so they live next to the tables)
 CREATE OR REPLACE FUNCTION grant_app(role_name text) RETURNS void LANGUAGE plpgsql AS $$
@@ -187,11 +222,12 @@ BEGIN
   EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', role_name);
   EXECUTE format('GRANT SELECT ON tenants, memberships, invitations, incidents, updates, snapshots, audit TO %I', role_name);
   EXECUTE format('GRANT INSERT, UPDATE, DELETE ON memberships, invitations TO %I', role_name);
+  EXECUTE format('GRANT SELECT, INSERT, DELETE ON webhook_endpoints TO %I', role_name);
   EXECUTE format('GRANT INSERT ON incidents, updates, snapshots, audit TO %I', role_name);
   EXECUTE format('GRANT UPDATE ON incidents TO %I', role_name);
   EXECUTE format('GRANT SELECT, INSERT, UPDATE ON users TO %I', role_name);
   EXECUTE format('GRANT SELECT, INSERT, DELETE ON sessions TO %I', role_name);
   EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO %I', role_name);
-  EXECUTE format('GRANT EXECUTE ON FUNCTION create_tenant(text, uuid), my_tenants(uuid), accept_invitation(text, uuid), incident_tenant(uuid) TO %I', role_name);
-  EXECUTE format('REVOKE ALL ON FUNCTION create_tenant(text, uuid), my_tenants(uuid), accept_invitation(text, uuid), incident_tenant(uuid) FROM PUBLIC');
+  EXECUTE format('GRANT EXECUTE ON FUNCTION create_tenant(text, uuid), my_tenants(uuid), accept_invitation(text, uuid), incident_tenant(uuid), webhook_secrets(uuid), record_delivery(uuid, text) TO %I', role_name);
+  EXECUTE format('REVOKE ALL ON FUNCTION create_tenant(text, uuid), my_tenants(uuid), accept_invitation(text, uuid), incident_tenant(uuid), webhook_secrets(uuid), record_delivery(uuid, text) FROM PUBLIC');
 END $$;
