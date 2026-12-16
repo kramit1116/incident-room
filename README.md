@@ -1,5 +1,7 @@
 # Incident Room
 
+[![CI](https://github.com/kramit1116/incident-room/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kramit1116/incident-room/actions/workflows/ci.yml)
+
 A shared live workspace for handling an outage. Several people edit one incident's timeline, notes and tasks at the same
 time; it keeps working offline and merges when the connection returns; it shows who is present and where they are typing;
 and it can be replayed to any moment afterwards. Alerts arrive through signed webhooks and a post-incident report is
