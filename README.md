@@ -121,7 +121,7 @@ event happened (offline entries need that), so treat it as a claim; the time is 
 - Writes to one incident are serialised by a per-incident lock so that snapshots cannot skip a late commit; that is
   fine for the measured loads, and a hot incident with thousands of writers per second would need a different design.
 - Sign-in has no attempt limit.
-- The docker images were not built in the development session (registry access is blocked there); CI builds them.
+- The docker images are built in CI, not on a development machine: https://github.com/kramit1116/incident-room/actions/runs/49738205236
 
 ## Licence
 
