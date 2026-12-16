@@ -70,10 +70,10 @@ general. A seed fixes the edits and the choice of faults, not their exact timing
 
 **Edit propagation** (`results/propagation.json`): edit on a client of server 1 to its arrival at a client of server 2 through
 Redis, 200 probes per level. With no other editors p50 5.0 ms, p95 7.8 ms; with 60 other editors typing once a second p95
-66 ms; with 120, p95 799 ms and p99 1,003 ms. No probe was lost. An earlier run (before the review fixes, other machine
+66 ms; with 120, p95 799 ms and p99 1,003 ms. No probe was lost. An earlier run (before the fixes in design section 11, other machine
 load) gave 148 ms at 120 editors; the same benchmark on the pre-fix commit on the machine used for this run gave 818 ms,
 so the spread comes from the machine, not from the fixes. The capacity and convergence numbers below were measured before
-the review fixes and were not rerun; the chaos test (3 seeds) passes with them.
+those fixes and were not rerun; the chaos test (3 seeds) passes with them.
 
 **Concurrent editors per server** (`results/capacity.json`): one incident, every editor making two edits a second. p95
 propagation stayed under 250 ms up to 100 editors (200 edits/s; p95 227 ms) and was 2.0 s at 200. The server process used
